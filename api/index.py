@@ -1,6 +1,16 @@
-from flask import Flask, render_template_string
+import os
+from flask import Flask, render_template_string, send_from_directory
 
 app = Flask(__name__)
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+FONTS_DIR = os.path.join(BASE_DIR, "fonts")
+
+
+@app.route("/api/fonts/<path:filename>")
+def serve_fonts(filename):
+    return send_from_directory(FONTS_DIR, filename)
+
 
 HTML_TEMPLATE = """
 <!DOCTYPE html>
@@ -13,21 +23,21 @@ HTML_TEMPLATE = """
     <style>
         @font-face {
             font-family: 'Contrail One';
-            src: url('/static/fonts/ContrailOne-Regular.ttf') format('truetype');
+            src: url('/api/fonts/ContrailOne-Regular.ttf') format('truetype');
             font-weight: 400;
             font-style: normal;
         }
 
         @font-face {
             font-family: 'PT Sans Narrow';
-            src: url('/static/fonts/PTSansNarrow-Regular.ttf') format('truetype');
+            src: url('/api/fonts/PTSansNarrow-Regular.ttf') format('truetype');
             font-weight: 400;
             font-style: normal;
         }
 
         @font-face {
             font-family: 'PT Sans Narrow';
-            src: url('/static/fonts/PTSansNarrow-Bold.ttf') format('truetype');
+            src: url('/api/fonts/PTSansNarrow-Bold.ttf') format('truetype');
             font-weight: 700;
             font-style: normal;
         }
@@ -1045,9 +1055,11 @@ HTML_TEMPLATE = """
 </html>
 """
 
+
 @app.route("/")
 def index():
     return render_template_string(HTML_TEMPLATE)
+
 
 if __name__ == "__main__":
     app.run(debug=True, port=5000)

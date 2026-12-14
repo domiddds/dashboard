@@ -11,7 +11,26 @@ HTML_TEMPLATE = """
     <title>Dominic's Dashboard</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Contrail+One&family=PT+Sans+Narrow:wght@400;700&display=swap" rel="stylesheet">
+    @font-face {
+    font-family: 'Contrail One';
+    src: url('/static/fonts/ContrailOne-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'PT Sans Narrow';
+    src: url('/static/fonts/PTSansNarrow-Regular.ttf') format('truetype');
+    font-weight: 400;
+    font-style: normal;
+}
+
+@font-face {
+    font-family: 'PT Sans Narrow';
+    src: url('/static/fonts/PTSansNarrow-Bold.ttf') format('truetype');
+    font-weight: 700;
+    font-style: normal;
+}
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
         :root {

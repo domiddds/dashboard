@@ -36,6 +36,7 @@ interface ProjectWorkspaceProps {
   finishedProjects: ProjectItem[];
   customHolidays: CustomHoliday[];
   synologyUrl?: string;
+  salesList?: string;
   profileFirstName: string;
   onAddIncomingProject: (project: Omit<ProjectItem, 'id'>) => void;
   onUpdateIncomingProject: (id: string, updates: Partial<ProjectItem>) => void;
@@ -50,6 +51,7 @@ export function ProjectWorkspace({
   finishedProjects,
   customHolidays,
   synologyUrl,
+  salesList,
   profileFirstName,
   onAddIncomingProject,
   onUpdateIncomingProject,
@@ -90,6 +92,9 @@ export function ProjectWorkspace({
   const [editLocation, setEditLocation] = useState('');
   const [editSurveyDate, setEditSurveyDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
+  const salesOptions = useMemo(() => parseSalesList(salesList), [salesList]);
+  const [newSales, setNewSales] = useState('');
+  const [editSales, setEditSales] = useState('');
 
   const filteredIncoming = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -118,6 +123,7 @@ export function ProjectWorkspace({
       clientName: newClientName.trim() || 'Klien',
       location: newLocation.trim() || '-',
       surveyDate: newSurveyDate.trim(),
+      sales: newSales.trim(),
       notes: newNotes.trim(),
       laporanSurveiDate: '',
       gambarKasar: createEmptyWorkflowStage(),
@@ -127,6 +133,7 @@ export function ProjectWorkspace({
     setNewClientName('');
     setNewLocation('');
     setNewSurveyDate('');
+    setNewSales('');
     setNewNotes('');
     setSurveyDateError('');
     setIsAddModalOpen(false);
@@ -141,6 +148,7 @@ export function ProjectWorkspace({
     setEditClientName(project.clientName);
     setEditLocation(project.location);
     setEditSurveyDate(project.surveyDate);
+    setEditSales(project.sales ?? '');
     setEditNotes(project.notes);
   };
 
@@ -152,6 +160,7 @@ export function ProjectWorkspace({
       clientName: editClientName.trim() || 'Klien',
       location: editLocation.trim() || '-',
       surveyDate: editSurveyDate.trim() || '-',
+      sales: editSales.trim(),
       notes: editNotes.trim(),
     });
     setEditingId(null);
@@ -352,6 +361,11 @@ export function ProjectWorkspace({
                                 >
                                   {projectTitle}
                                 </div>
+                                {project.sales && (
+                                <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
+                                {project.sales}
+                                  </p>
+                                )}
                                 {project.notes && (
                                   <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-tight">
                                     {project.notes}
@@ -581,6 +595,12 @@ export function ProjectWorkspace({
                             >
                               {projectTitle}
                             </div>
+                            {project.sales && (
+                              <p 
+                                className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
+                                {project.sales}
+                              </p>
+                            )}
                             {project.notes && (
                               <p
                                 className={`text-[11px] text-slate-600 dark:text-slate-400 leading-tight ${
@@ -913,7 +933,7 @@ export function ProjectWorkspace({
                   />
                 </label>
 
-                <div className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                <div className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   <span className="block mb-1">Tanggal Survei</span>
                   <DrumDatePicker
                     value={newSurveyDate}
@@ -930,15 +950,20 @@ export function ProjectWorkspace({
                   )}
                 </div>
 
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
-                  Catatan
-                  <textarea
-                    rows={3}
-                    value={newNotes}
-                    onChange={(e) => setNewNotes(e.target.value)}
-                    placeholder="Deskripsi singkat proyek..."
-                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Sales
+                  <select
+                    value={newSales}
+                    onChange={(e) => setNewSales(e.target.value)}
+                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">-- Pilih Sales --</option>
+                    {salesOptions.map((salesName) => (
+                      <option key={salesName} value={salesName}>
+                        {salesName}
+                      </option>
+                    ))}
+                  </select>
                 </label>
               </div>
 
@@ -1015,7 +1040,7 @@ export function ProjectWorkspace({
                   />
                 </label>
 
-                <div className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                <div className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   <span className="block mb-1">Tanggal Survei</span>
                   <DrumDatePicker
                     value={editSurveyDate}
@@ -1024,17 +1049,21 @@ export function ProjectWorkspace({
                   />
                 </div>
 
-                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
-                  Catatan
-                  <textarea
-                    rows={3}
-                    value={editNotes}
-                    onChange={(e) => setEditNotes(e.target.value)}
-                    placeholder="Deskripsi singkat proyek..."
-                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                  />
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                  Sales
+                  <select
+                    value={editSales}
+                    onChange={(e) => setEditSales(e.target.value)}
+                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  >
+                    <option value="">-- Pilih Sales --</option>
+                    {salesOptions.map((salesName) => (
+                      <option key={salesName} value={salesName}>
+                        {salesName}
+                      </option>
+                    ))}
+                  </select>
                 </label>
-              </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
                 <button

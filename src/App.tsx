@@ -39,6 +39,7 @@ function normalizeProject(raw: LegacyProjectItem, index: number): ProjectItem {
     clientName: raw.clientName ?? raw.clientOrUnit ?? raw.name ?? 'Klien',
     location: raw.location ?? '-',
     surveyDate: raw.surveyDate ?? '17-12-2026',
+    sales: raw.sales ?? '',
     notes: raw.notes ?? '',
     laporanSurveiDate: raw.laporanSurveiDate ?? '',
     gambarKasar: raw.gambarKasar
@@ -74,6 +75,7 @@ function loadInitialData(): DashboardReservedData {
         avatarUrl: parsed.profile?.avatarUrl ?? DEFAULT_RESERVED_DATA.profile.avatarUrl,
         synologyUrl:
           parsed.profile?.synologyUrl ?? DEFAULT_RESERVED_DATA.profile.synologyUrl,
+        salesList: parsed.profile?.salesList ?? DEFAULT_RESERVED_DATA.profile.salesList,
       },
       ongoing: parsed.ongoing ?? DEFAULT_RESERVED_DATA.ongoing,
       useAutoRunningText: parsed.useAutoRunningText ?? true,
@@ -259,6 +261,7 @@ export default function App() {
         finishedProjects={data.finishedProjects}
         customHolidays={data.customHolidays}
         synologyUrl={data.profile.synologyUrl?.trim() || SYNOLOGY_DRIVE_URL}
+        salesList={data.profile.salesList ?? ''}
         profileFirstName={data.profile.name.trim().split(/\s+/)[0] || 'Anda'}
         onAddIncomingProject={handleAddIncomingProject}
         onUpdateIncomingProject={handleUpdateIncomingProject}

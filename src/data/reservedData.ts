@@ -6,6 +6,7 @@ export interface ProfileConfig {
   role: string;
   avatarUrl: string;
   synologyUrl?: string;
+  salesList?: string;
 }
 
 export interface OngoingWorkflowItem {
@@ -51,6 +52,7 @@ export interface ProjectItem {
   clientName: string;
   location: string;
   surveyDate: string; // dd-mm-yyyy
+  sales?: string;
   notes: string;
   laporanSurveiDate: string; // dd-mm-yyyy or ''
   gambarKasar: WorkflowStageState;
@@ -66,6 +68,14 @@ export function formatProjectTitle(project: Pick<ProjectItem, 'clientName' | 'lo
   const loc = project.location.trim();
   if (client && loc) return `${client}, ${loc}`;
   return client || loc || 'Proyek Tanpa Nama';
+}
+
+export function parseSalesList(salesList?: string): string[] {
+  if (!salesList) return [];
+  return salesList
+   .split(';')
+   .map((name) => name.trim())
+   .filter(Boolean);
 }
 
 const INDONESIAN_DAYS = [
@@ -155,6 +165,7 @@ export const DEFAULT_RESERVED_DATA: DashboardReservedData = {
     role: 'Workflow Lead',
     avatarUrl: '/src/assets/images/profile_avatar_1797490297624.jpg',
     synologyUrl: SYNOLOGY_DRIVE_URL,
+    salesList: '',
   },
   ongoing: {
     title: 'Sinkronisasi Template & Modul Formula',

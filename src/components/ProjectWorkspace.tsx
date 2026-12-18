@@ -1096,8 +1096,8 @@ export function ProjectWorkspace({
                   Simpan Perubahan
                 </button>
               </div>
-            </form>
-          </div>
+             </div>
+           </form>      
         </div>
       )}
       {/* Delete Confirmation Warning Modal */}

@@ -205,6 +205,16 @@ export function CustomizerModal({
                   className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                 />
               </label>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                Sales (pisahkan dengan ;)
+                <input
+                  type="text"
+                  value={profile.salesList ?? ''}
+                  onChange={(e) => setProfile({ ...profile, salesList: e.target.value })}
+                  placeholder="Contoh: Budi; Andi; Siti"
+                  className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                />
+              </label>
             </div>
           )}
 

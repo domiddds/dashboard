@@ -1014,7 +1014,7 @@ export function ProjectWorkspace({
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
+           <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Nama Klien
@@ -1065,6 +1065,18 @@ export function ProjectWorkspace({
                   </select>
                 </label>
 
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                  Catatan
+                  <textarea
+                    rows={3}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Deskripsi singkat proyek..."
+                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              </div>
+
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
                 <button
                   type="button"
@@ -1088,7 +1100,6 @@ export function ProjectWorkspace({
           </div>
         </div>
       )}
-
       {/* Delete Confirmation Warning Modal */}
       {deleteConfirmTarget && (
         <div

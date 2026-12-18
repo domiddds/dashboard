@@ -1,0 +1,6 @@
+{
+  "name": "Workflow Studio Dashboard",
+  "description": "Customizable workflow dashboard template with real-time GMT+7 clock, running announcement bar, and dual-pane project management.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

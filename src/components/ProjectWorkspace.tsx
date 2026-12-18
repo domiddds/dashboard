@@ -78,7 +78,7 @@ export function ProjectWorkspace({
     return () => window.clearInterval(timer);
   }, []);
 
-  // Add Project modal state (4 boxes: Nama Klien, Lokasi, Tanggal Survei, Catatan)
+  // Add Project modal state
   const [newClientName, setNewClientName] = useState('');
   const [newLocation, setNewLocation] = useState('');
   const [newSurveyDate, setNewSurveyDate] = useState('');
@@ -92,6 +92,7 @@ export function ProjectWorkspace({
   const [editLocation, setEditLocation] = useState('');
   const [editSurveyDate, setEditSurveyDate] = useState('');
   const [editNotes, setEditNotes] = useState('');
+
   const salesOptions = useMemo(() => parseSalesList(salesList), [salesList]);
   const [newSales, setNewSales] = useState('');
   const [editSales, setEditSales] = useState('');
@@ -362,8 +363,8 @@ export function ProjectWorkspace({
                                   {projectTitle}
                                 </div>
                                 {project.sales && (
-                                <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
-                                {project.sales}
+                                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
+                                    {project.sales}
                                   </p>
                                 )}
                                 {project.notes && (
@@ -596,8 +597,7 @@ export function ProjectWorkspace({
                               {projectTitle}
                             </div>
                             {project.sales && (
-                              <p 
-                                className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
+                              <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
                                 {project.sales}
                               </p>
                             )}
@@ -794,6 +794,17 @@ export function ProjectWorkspace({
                           >
                             {projectTitle}
                           </div>
+                          {project.sales && (
+                            <p
+                              className={`text-[11px] font-bold leading-tight ${
+                                isDeal
+                                  ? 'text-emerald-800 dark:text-emerald-200'
+                                  : 'text-slate-700 dark:text-slate-300'
+                              }`}
+                            >
+                              {project.sales}
+                            </p>
+                          )}
                           {project.notes && (
                             <p
                               className={`text-[11px] leading-tight ${
@@ -884,7 +895,7 @@ export function ProjectWorkspace({
         </section>
       )}
 
-      {/* Popup Modal for Tambah Proyek: 4 boxes (Nama Klien, Lokasi, Tanggal Survei, Catatan) */}
+      {/* Popup Modal for Tambah Proyek */}
       {isAddModalOpen && (
         <div
           role="dialog"
@@ -964,6 +975,17 @@ export function ProjectWorkspace({
                       </option>
                     ))}
                   </select>
+                </label>
+
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                  Catatan
+                  <textarea
+                    rows={3}
+                    value={newNotes}
+                    onChange={(e) => setNewNotes(e.target.value)}
+                    placeholder="Deskripsi singkat proyek..."
+                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
                 </label>
               </div>
 
@@ -1064,6 +1086,18 @@ export function ProjectWorkspace({
                     ))}
                   </select>
                 </label>
+
+                <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
+                  Catatan
+                  <textarea
+                    rows={3}
+                    value={editNotes}
+                    onChange={(e) => setEditNotes(e.target.value)}
+                    placeholder="Deskripsi singkat proyek..."
+                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  />
+                </label>
+              </div>
 
               <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end gap-2">
                 <button

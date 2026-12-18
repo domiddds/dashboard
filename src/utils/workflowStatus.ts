@@ -102,12 +102,8 @@ export function computeProjectWorkflowSummary(
   todayWibDateKey: string,
   customHolidays: CustomHoliday[] = []
 ): ProjectWorkflowSummary {
-  const isLaporanValid =
-    Boolean(project.laporanSurveiDate) &&
-    project.laporanSurveiDate !== project.surveyDate;
-  const isLaporanSameAsSurvey =
-    Boolean(project.laporanSurveiDate) &&
-    project.laporanSurveiDate === project.surveyDate;
+  const isLaporanValid = Boolean(project.laporanSurveiDate);
+  const isLaporanSameAsSurvey = false;
 
   const gkRevs = project.gambarKasar.revisions;
   const gkLatestChecked =

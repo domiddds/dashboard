@@ -14,15 +14,16 @@ function isValidHttpUrl(value: string): boolean {
   }
 }
 
-const supabaseUrl = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL);
-const supabaseAnonKey = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_ANON_KEY);
+function isSafePublicKey(value: string): boolean {
+  return Boolean(value) && !/^sb_secret_/i.test(value);
+}
 
-function initSupabaseClient(): SupabaseClient | null {
-  if (!supabaseUrl || !supabaseAnonKey || !isValidHttpUrl(supabaseUrl)) {
+function createSafeSupabaseClient(url: string, key: string): SupabaseClient | null {
+  if (!url || !key || !isValidHttpUrl(url) || !isSafePublicKey(key)) {
     return null;
   }
   try {
-    return createClient(supabaseUrl, supabaseAnonKey, {
+    return createClient(url, key, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
@@ -34,6 +35,63 @@ function initSupabaseClient(): SupabaseClient | null {
   }
 }
 
-export const supabase: SupabaseClient | null = initSupabaseClient();
-export const isSupabaseConfigured = supabase !== null;
+const envSupabaseUrl = sanitizeEnvValue(import.meta.env.VITE_SUPABASE_URL);
+const envSupabaseKey = sanitizeEnvValue(
+  import.meta.env.VITE_SUPABASE_ANON_KEY ||
+    import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
+);
+
+export let supabase: SupabaseClient | null = createSafeSupabaseClient(
+  envSupabaseUrl,
+  envSupabaseKey
+);
+export let isSupabaseConfigured = supabase !== null;
+
+let initPromise: Promise<boolean> | null = null;
+
+/**
+ * Ensures Supabase is initialized either from build-time VITE_* variables
+ * or at runtime from Vercel's /api/config endpoint (public URL + publishable key only).
+ */
+export async function ensureSupabaseInitialized(): Promise<boolean> {
+  if (supabase !== null) return true;
+  if (initPromise) return initPromise;
+
+  initPromise = (async () => {
+    try {
+      const resp = await fetch('/api/config', {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store',
+      });
+      if (!resp.ok) return false;
+      const contentType = resp.headers.get('content-type') ?? '';
+      if (!contentType.includes('application/json')) return false;
+
+      const payload = (await resp.json()) as {
+        configured?: boolean;
+        url?: string;
+        publishableKey?: string;
+      };
+      if (!payload?.configured || !payload.url || !payload.publishableKey) {
+        return false;
+      }
+
+      const client = createSafeSupabaseClient(
+        sanitizeEnvValue(payload.url),
+        sanitizeEnvValue(payload.publishableKey)
+      );
+      if (!client) return false;
+
+      supabase = client;
+      isSupabaseConfigured = true;
+      return true;
+    } catch {
+      return false;
+    }
+  })();
+
+  return initPromise;
+}
+
 

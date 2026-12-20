@@ -32,7 +32,11 @@ import {
   type UserAccount,
 } from './utils/authStore';
 import { formatCurrentWibTimestamp, getWibTimeParts } from './utils/runningTextSchedule';
-import { isSupabaseConfigured, supabase } from './utils/supabaseClient';
+import {
+  ensureSupabaseInitialized,
+  isSupabaseConfigured,
+  supabase,
+} from './utils/supabaseClient';
 import {
   fetchGlobalWorkspaceSettings,
   loadSupabaseAccountsForUser,
@@ -87,6 +91,7 @@ function getCurrentWibEpochKey(): number {
 }
 
 export default function App() {
+  const [supabaseMode, setSupabaseMode] = useState<boolean>(isSupabaseConfigured);
   const [accounts, setAccounts] = useState<UserAccount[]>(() =>
     isSupabaseConfigured ? [] : loadAccounts()
   );
@@ -97,7 +102,7 @@ export default function App() {
       salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
       synologyUrl: SYNOLOGY_DRIVE_URL,
     });
-  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseConfigured);
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
 
   const [sessionAccountId, setSessionAccountId] = useState<string | null>(() => {
@@ -158,11 +163,29 @@ export default function App() {
   );
 
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabase) return;
-    const client = supabase;
     let isMounted = true;
+    let unsubscribe: (() => void) | null = null;
 
     const bootstrap = async () => {
+      const ready = await ensureSupabaseInitialized();
+      if (!isMounted) return;
+
+      if (!ready || !supabase) {
+        setSupabaseMode(false);
+        const localAccounts = loadAccounts();
+        setAccounts(localAccounts);
+        const savedId = loadSessionAccountId();
+        if (savedId && localAccounts.some((a) => a.id === savedId)) {
+          setSessionAccountId(savedId);
+        }
+        setIsAuthLoading(false);
+        return;
+      }
+
+      const client = supabase;
+      setSupabaseMode(true);
+      setSessionAccountId(null);
+
       const settings = await fetchGlobalWorkspaceSettings();
       if (isMounted) setRemoteGlobalSettings(settings);
 
@@ -174,26 +197,27 @@ export default function App() {
         await refreshSupabaseSession(session.user);
       }
       if (isMounted) setIsAuthLoading(false);
+
+      const {
+        data: { subscription },
+      } = client.auth.onAuthStateChange((_event, nextSession) => {
+        if (!isMounted) return;
+        if (nextSession?.user) {
+          void refreshSupabaseSession(nextSession.user);
+        } else {
+          setRemoteAccounts([]);
+          setSessionAccountId(null);
+          setSyncError(null);
+        }
+      });
+      unsubscribe = () => subscription.unsubscribe();
     };
 
-    bootstrap();
-
-    const {
-      data: { subscription },
-    } = client.auth.onAuthStateChange((_event, session) => {
-      if (!isMounted) return;
-      if (session?.user) {
-        void refreshSupabaseSession(session.user);
-      } else {
-        setRemoteAccounts([]);
-        setSessionAccountId(null);
-        setSyncError(null);
-      }
-    });
+    void bootstrap();
 
     return () => {
       isMounted = false;
-      subscription.unsubscribe();
+      if (unsubscribe) unsubscribe();
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
       }
@@ -201,8 +225,8 @@ export default function App() {
   }, [refreshSupabaseSession]);
 
   const safeAccounts = useMemo<SafeUserAccount[]>(
-    () => (isSupabaseConfigured ? remoteAccounts : accounts.map(toSafeAccount)),
-    [remoteAccounts, accounts]
+    () => (supabaseMode ? remoteAccounts : accounts.map(toSafeAccount)),
+    [supabaseMode, remoteAccounts, accounts]
   );
 
   const currentAccount = useMemo<SafeUserAccount | null>(
@@ -213,10 +237,10 @@ export default function App() {
   // Global company name, sales list, and synology URL always come from Admin
   const globalSettings = useMemo(
     () =>
-      isSupabaseConfigured
+      supabaseMode
         ? remoteGlobalSettings
         : getGlobalWorkspaceSettings(accounts),
-    [remoteGlobalSettings, accounts]
+    [supabaseMode, remoteGlobalSettings, accounts]
   );
 
   useEffect(() => {
@@ -280,7 +304,7 @@ export default function App() {
   ) => {
     if (!sessionAccountId) return;
 
-    if (isSupabaseConfigured) {
+    if (supabaseMode) {
       setRemoteAccounts((prevAccounts) => {
         const target = prevAccounts.find((a) => a.id === sessionAccountId);
         if (!target) return prevAccounts;
@@ -309,7 +333,7 @@ export default function App() {
   };
 
   const handleAuthenticated = (account?: UserAccount) => {
-    if (isSupabaseConfigured) {
+    if (supabaseMode) {
       // onAuthStateChange will automatically populate remoteAccounts & sessionAccountId
       setActiveView('dashboard');
       setIsSidebarOpen(false);
@@ -324,7 +348,7 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    if (isSupabaseConfigured) {
+    if (supabaseMode) {
       if (saveTimerRef.current !== null) {
         window.clearTimeout(saveTimerRef.current);
         saveTimerRef.current = null;
@@ -342,7 +366,7 @@ export default function App() {
   };
 
   const handleDeleteAccount = async (accountId: string) => {
-    if (isSupabaseConfigured) {
+    if (supabaseMode) {
       const res = await supabaseDeleteMemberProfile(accountId);
       if (!res.ok) {
         setSyncError(`Gagal menghapus akun: ${res.error}`);
@@ -366,7 +390,7 @@ export default function App() {
       return { ok: false, error: 'Sesi tidak ditemukan.' };
     }
 
-    if (isSupabaseConfigured && supabase) {
+    if (supabaseMode && supabase) {
       const res = await supabaseUpdateAccountDetails({
         accountId: currentAccount.id,
         actorRole: currentAccount.role,
@@ -407,7 +431,7 @@ export default function App() {
       return { ok: false, error: 'Aksi ini hanya tersedia untuk Admin.' };
     }
 
-    if (isSupabaseConfigured && supabase) {
+    if (supabaseMode && supabase) {
       const res = await supabaseUpdateAccountDetails({
         accountId: params.accountId,
         actorRole: 'admin',

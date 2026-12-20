@@ -1,6 +1,12 @@
-import { useState } from 'react';
-import { RotateCcw, Upload, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, RotateCcw, Trash2, Upload, X } from 'lucide-react';
 import { DEFAULT_RESERVED_DATA, type DashboardReservedData } from '../data/reservedData';
+import {
+  COMPANY_NAME_TOO_LONG_WARNING,
+  isCompanyNameTooLong,
+} from '../utils/profileFormat';
+import { DAILY_MESSAGE_SLOTS } from '../utils/runningTextSchedule';
+import { DrumDatePicker } from './DrumDatePicker';
 
 export type CustomizerTab = 'profile' | 'ongoing' | 'marquee';
 
@@ -17,6 +23,35 @@ const SECTION_TITLES: Record<CustomizerTab, string> = {
   marquee: 'Running Text',
 };
 
+interface HolidayRowDraft {
+  id: string;
+  dateDdMmYyyy: string; // dd-mm-yyyy for DrumDatePicker
+  name: string;
+}
+
+function isoToDdMmYyyy(iso: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso.trim());
+  if (!match) return '';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function ddMmYyyyToIso(val: string): string {
+  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(val.trim());
+  if (!match) return '';
+  return `${match[3]}-${match[2]}-${match[1]}`;
+}
+
+function buildInitialDailyMessages(
+  existing?: Record<string, string>
+): Record<string, string> {
+  const result: Record<string, string> = {};
+  for (const slot of DAILY_MESSAGE_SLOTS) {
+    const saved = existing?.[slot.key];
+    result[slot.key] = saved && saved.trim() ? saved : slot.defaultMessage;
+  }
+  return result;
+}
+
 export function CustomizerModal({
   initialTab,
   data,
@@ -25,11 +60,33 @@ export function CustomizerModal({
 }: CustomizerModalProps) {
   const [profile, setProfile] = useState(data.profile);
   const [ongoing, setOngoing] = useState(data.ongoing);
-  const [useAutoRunningText, setUseAutoRunningText] = useState(data.useAutoRunningText);
-  const [marqueeLines, setMarqueeLines] = useState(data.runningTexts.join('\n'));
-  const [holidayLines, setHolidayLines] = useState(
-    data.customHolidays.map((h) => `${h.date} | ${h.name}`).join('\n')
+  const [dailyMessages, setDailyMessages] = useState<Record<string, string>>(() =>
+    buildInitialDailyMessages(data.dailyMessages)
   );
+  const [holidayRows, setHolidayRows] = useState<HolidayRowDraft[]>(() => {
+    if (data.customHolidays.length > 0) {
+      return data.customHolidays.map((h, idx) => ({
+        id: `hol-${idx}-${h.date}`,
+        dateDdMmYyyy: isoToDdMmYyyy(h.date),
+        name: h.name,
+      }));
+    }
+    return [{ id: `hol-empty-${Date.now()}`, dateDdMmYyyy: '', name: '' }];
+  });
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        const openPicker = document.querySelector(
+          '[role="dialog"] button[aria-expanded="true"][aria-label="Pilih tanggal libur"]'
+        );
+        if (openPicker) return;
+        onClose();
+      }
+    };
+    document.addEventListener('keydown', handleEsc);
+    return () => document.removeEventListener('keydown', handleEsc);
+  }, [onClose]);
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -68,35 +125,61 @@ export function CustomizerModal({
     reader.readAsDataURL(file);
   };
 
+  const handleAddHolidayRow = () => {
+    setHolidayRows((prev) => [
+      ...prev,
+      { id: `hol-${Date.now()}-${prev.length}`, dateDdMmYyyy: '', name: '' },
+    ]);
+  };
+
+  const handleUpdateHolidayRow = (
+    id: string,
+    updates: Partial<Pick<HolidayRowDraft, 'dateDdMmYyyy' | 'name'>>
+  ) => {
+    setHolidayRows((prev) =>
+      prev.map((row) => (row.id === id ? { ...row, ...updates } : row))
+    );
+  };
+
+  const handleDeleteHolidayRow = (id: string) => {
+    setHolidayRows((prev) => {
+      const next = prev.filter((row) => row.id !== id);
+      return next.length > 0
+        ? next
+        : [{ id: `hol-empty-${Date.now()}`, dateDdMmYyyy: '', name: '' }];
+    });
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
 
     if (initialTab === 'profile') {
+      if (isCompanyNameTooLong(profile.companyName)) {
+        return;
+      }
       onSave({ ...data, profile });
     } else if (initialTab === 'ongoing') {
       onSave({ ...data, ongoing });
     } else if (initialTab === 'marquee') {
-      const cleanedLines = marqueeLines
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-      const parsedHolidays = holidayLines
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean)
-        .map((line) => {
-          const [datePart, ...nameParts] = line.split('|');
-          return {
-            date: (datePart ?? '').trim(),
-            name: nameParts.join('|').trim() || 'Libur Nasional',
-          };
-        })
-        .filter((h) => /^\d{4}-\d{2}-\d{2}$/.test(h.date));
+      const cleanedDaily: Record<string, string> = {};
+      for (const slot of DAILY_MESSAGE_SLOTS) {
+        const val = (dailyMessages[slot.key] ?? '').trim();
+        if (val && val !== slot.defaultMessage) {
+          cleanedDaily[slot.key] = val;
+        }
+      }
+
+      const parsedHolidays = holidayRows
+        .map((row) => ({
+          date: ddMmYyyyToIso(row.dateDdMmYyyy),
+          name: row.name.trim(),
+        }))
+        .filter((h) => h.date && h.name);
 
       onSave({
         ...data,
-        useAutoRunningText,
-        runningTexts: cleanedLines,
+        useAutoRunningText: true,
+        dailyMessages: cleanedDaily,
         customHolidays: parsedHolidays,
       });
     }
@@ -111,49 +194,76 @@ export function CustomizerModal({
     } else if (initialTab === 'marquee') {
       onSave({
         ...data,
-        useAutoRunningText: DEFAULT_RESERVED_DATA.useAutoRunningText,
-        runningTexts: DEFAULT_RESERVED_DATA.runningTexts,
-        customHolidays: DEFAULT_RESERVED_DATA.customHolidays,
+        useAutoRunningText: true,
+        runningTexts: [],
+        dailyMessages: {},
+        customHolidays: [],
       });
     }
     onClose();
   };
 
   const title = SECTION_TITLES[initialTab];
+  const isMarqueeTab = initialTab === 'marquee';
 
   return (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
+      className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 p-3 sm:p-4 overflow-y-auto"
     >
-      <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
-        <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-          <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+      <div
+        className={`w-full my-auto ${
+          isMarqueeTab
+            ? 'max-w-5xl max-h-[85dvh] flex flex-col'
+            : 'max-w-lg max-h-[85dvh] flex flex-col'
+        } rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden`}
+      >
+        <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+          <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
             {title}
           </h2>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+            className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
           >
-            <X className="w-4 h-4" />
+            <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
-        <form onSubmit={handleSave} className="p-5 space-y-4">
+        <form
+          onSubmit={handleSave}
+          className={`p-3.5 sm:p-4 overflow-y-auto ${
+            isMarqueeTab ? 'flex flex-col flex-1 min-h-0 gap-3' : 'space-y-3'
+          }`}
+        >
           {initialTab === 'profile' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Nama Perusahaan
                 <input
                   type="text"
                   value={profile.companyName}
                   onChange={(e) => setProfile({ ...profile, companyName: e.target.value })}
-                  className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                  className={`mt-1 w-full h-8 px-2.5 text-xs rounded-md border bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 ${
+                    isCompanyNameTooLong(profile.companyName)
+                      ? 'border-red-400 dark:border-red-600'
+                      : 'border-slate-200 dark:border-slate-700'
+                  }`}
                 />
+                {isCompanyNameTooLong(profile.companyName) && (
+                  <span className="mt-1 block text-[10.5px] font-medium text-red-600 dark:text-red-400">
+                    {COMPANY_NAME_TOO_LONG_WARNING}
+                  </span>
+                )}
               </label>
               <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                 Nama Lengkap
@@ -259,47 +369,129 @@ export function CustomizerModal({
             </div>
           )}
 
-          {initialTab === 'marquee' && (
-            <div className="space-y-3">
-              <label className="flex items-center gap-2 text-xs font-medium text-slate-800 dark:text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={useAutoRunningText}
-                  onChange={(e) => setUseAutoRunningText(e.target.checked)}
-                  className="rounded border-slate-300 dark:border-slate-700"
-                />
-                <span>Aktifkan pesan otomatis sesuai jadwal WIB & hari libur</span>
-              </label>
+          {isMarqueeTab && (
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5 flex-1 min-h-0 overflow-hidden">
+              {/* Left Column: Pesan Harian */}
+              <div className="flex flex-col min-h-0 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden bg-slate-50/50 dark:bg-slate-950/40">
+                <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shrink-0">
+                  <h3
+                    className="font-display text-xs font-bold tracking-wider uppercase"
+                    style={{ color: 'var(--theme-accent)' }}
+                  >
+                    Pesan Harian
+                  </h3>
+                </div>
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 max-h-[58vh]">
+                  {DAILY_MESSAGE_SLOTS.map((slot) => (
+                    <label
+                      key={slot.key}
+                      className="block rounded-md border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-2.5"
+                    >
+                      <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-700 dark:text-slate-200">
+                        <span>{slot.label}</span>
+                        {slot.hasCountdown && (
+                          <span className="font-mono-tabular text-[10px] font-medium text-slate-400">
+                            {'{menit}'}
+                          </span>
+                        )}
+                      </div>
+                      <input
+                        type="text"
+                        value={dailyMessages[slot.key] ?? ''}
+                        onChange={(e) =>
+                          setDailyMessages((prev) => ({
+                            ...prev,
+                            [slot.key]: e.target.value,
+                          }))
+                        }
+                        placeholder={slot.defaultMessage}
+                        className="mt-1.5 w-full h-8 px-2.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                      />
+                    </label>
+                  ))}
+                </div>
+              </div>
 
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Teks Tambahan / Kustom (opsional, 1 baris per pengumuman)
-                <textarea
-                  rows={3}
-                  value={marqueeLines}
-                  onChange={(e) => setMarqueeLines(e.target.value)}
-                  placeholder="Kosongkan untuk hanya menampilkan pesan jadwal otomatis..."
-                  className="mt-1 w-full p-3 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                />
-              </label>
+              {/* Right Column: Daftar Hari Libur */}
+              <div className="flex flex-col min-h-0 border border-slate-200 dark:border-slate-800 rounded-lg overflow-visible bg-slate-50/50 dark:bg-slate-950/40">
+                <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-t-lg flex items-center justify-between gap-2 shrink-0">
+                  <h3
+                    className="font-display text-xs font-bold tracking-wider uppercase"
+                    style={{ color: 'var(--theme-accent)' }}
+                  >
+                    Daftar Hari Libur
+                  </h3>
+                  <button
+                    type="button"
+                    onClick={handleAddHolidayRow}
+                    className="h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer"
+                    style={{
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                    }}
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>Tambah</span>
+                  </button>
+                </div>
 
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
-                Hari Libur / Tanggal Merah Tambahan (YYYY-MM-DD | Nama Hari)
-                <textarea
-                  rows={2}
-                  value={holidayLines}
-                  onChange={(e) => setHolidayLines(e.target.value)}
-                  placeholder="Contoh: 2026-12-26 | Cuti Bersama Natal"
-                  className="mt-1 w-full p-3 text-xs font-mono-tabular rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
-                />
-              </label>
+                <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-28 space-y-2 max-h-[58vh]">
+                  <div className="grid grid-cols-[126px_minmax(0,1fr)_28px] gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <div>Tanggal</div>
+                    <div>Nama Hari Libur</div>
+                    <div aria-label="Hapus" />
+                  </div>
+
+                  {holidayRows.map((row) => (
+                    <div
+                      key={row.id}
+                      className="grid grid-cols-[126px_minmax(0,1fr)_28px] gap-2 items-center rounded-md border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900 p-2"
+                    >
+                      <div className="shrink-0">
+                        <DrumDatePicker
+                          value={row.dateDdMmYyyy}
+                          onChange={(nextDate) =>
+                            handleUpdateHolidayRow(row.id, {
+                              dateDdMmYyyy: nextDate,
+                            })
+                          }
+                          align="left"
+                          ariaLabel="Pilih tanggal libur"
+                        />
+                      </div>
+
+                      <input
+                        type="text"
+                        value={row.name}
+                        onChange={(e) =>
+                          handleUpdateHolidayRow(row.id, { name: e.target.value })
+                        }
+                        placeholder="Hari Raya Paskah"
+                        aria-label="Nama hari libur"
+                        className="w-full h-8 px-2.5 text-xs rounded border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400"
+                      />
+
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteHolidayRow(row.id)}
+                        title="Hapus hari libur"
+                        aria-label="Hapus hari libur"
+                        className="h-7 w-7 rounded border border-slate-200 dark:border-slate-700 text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
-          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3">
+          <div className="pt-3 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between gap-3 shrink-0">
             <button
               type="button"
               onClick={handleResetSection}
-              className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5"
+              className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Reset Default</span>
@@ -309,13 +501,14 @@ export function CustomizerModal({
               <button
                 type="button"
                 onClick={onClose}
-                className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
               >
                 Tutup
               </button>
               <button
                 type="submit"
-                className="h-8 px-4 rounded-md text-xs font-semibold"
+                disabled={initialTab === 'profile' && isCompanyNameTooLong(profile.companyName)}
+                className="h-8 px-4 rounded-md text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 style={{
                   backgroundColor: 'var(--theme-accent)',
                   color: 'var(--theme-accent-contrast)',

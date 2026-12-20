@@ -9,6 +9,7 @@ import {
 interface RunningTextBarProps {
   useAutoSchedule: boolean;
   customMessages: string[];
+  dailyMessages?: Record<string, string>;
   customHolidays: CustomHoliday[];
   onEditRunningText: () => void;
 }
@@ -16,6 +17,7 @@ interface RunningTextBarProps {
 export function RunningTextBar({
   useAutoSchedule,
   customMessages,
+  dailyMessages,
   customHolidays,
   onEditRunningText,
 }: RunningTextBarProps) {
@@ -24,11 +26,15 @@ export function RunningTextBar({
   useEffect(() => {
     const timer = window.setInterval(() => {
       setNow(new Date());
-    }, 10000);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const scheduledSegments = getScheduledRunningTextSegments(now, customHolidays);
+  const scheduledSegments = getScheduledRunningTextSegments(
+    now,
+    customHolidays,
+    dailyMessages
+  );
   const displaySegments: RunningTextSegment[] = [];
 
   if (useAutoSchedule || customMessages.length === 0) {
@@ -69,7 +75,7 @@ export function RunningTextBar({
                 <span
                   key={index}
                   className="font-semibold"
-                  style={{ color: 'var(--theme-accent)' }}
+                  style={{ color: 'var(--theme-accent-text)' }}
                 >
                   {segment.text}
                 </span>
@@ -86,7 +92,7 @@ export function RunningTextBar({
         onClick={onEditRunningText}
         title="Pengaturan Running Text"
         aria-label="Pengaturan Running Text"
-        className="h-full w-9 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-[var(--theme-accent)] hover:bg-black/5 dark:hover:bg-white/10 border-l border-slate-200/80 dark:border-slate-800 shrink-0 transition-colors cursor-pointer"
+        className="h-full w-9 flex items-center justify-center text-slate-600 dark:text-slate-300 hover:text-[var(--theme-accent-text)] hover:bg-black/5 dark:hover:bg-white/10 border-l border-slate-200/80 dark:border-slate-800 shrink-0 transition-colors cursor-pointer"
       >
         <Info className="w-4 h-4" />
       </button>

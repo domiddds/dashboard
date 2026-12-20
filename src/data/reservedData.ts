@@ -61,6 +61,8 @@ export interface ProjectItem {
   selesaiCheckedAt?: string;
   completedAt?: string;
   isDeal?: boolean;
+  dealAt?: string;
+  lastRevisedDateKey?: string; // YYYY-MM-DD (WIB) when latest REVISI button was clicked
 }
 
 export function formatProjectTitle(project: Pick<ProjectItem, 'clientName' | 'location'>): string {
@@ -106,11 +108,13 @@ const INDONESIAN_SHORT_MONTHS = [
 export function formatSurveyDateParts(dateStr: string): {
   dayLine: string;
   dateLine: string;
+  dayMonthLine: string;
+  yearLine: string;
 } {
   const trimmed = dateStr.trim();
   const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(trimmed);
   if (!match) {
-    return { dayLine: '', dateLine: trimmed || '-' };
+    return { dayLine: '', dateLine: trimmed || '-', dayMonthLine: trimmed || '-', yearLine: '' };
   }
 
   const day = Number(match[1]);
@@ -118,7 +122,7 @@ export function formatSurveyDateParts(dateStr: string): {
   const year = Number(match[3]);
   const monthName = INDONESIAN_SHORT_MONTHS[month - 1];
   if (!monthName || day < 1 || day > 31) {
-    return { dayLine: '', dateLine: trimmed || '-' };
+    return { dayLine: '', dateLine: trimmed || '-', dayMonthLine: trimmed || '-', yearLine: '' };
   }
 
   const utcDate = new Date(Date.UTC(year, month - 1, day));
@@ -127,6 +131,8 @@ export function formatSurveyDateParts(dateStr: string): {
   return {
     dayLine: dayName ? `${dayName},` : '',
     dateLine: `${day} ${monthName} ${year}`,
+    dayMonthLine: `${day} ${monthName}`,
+    yearLine: `${year}.`,
   };
 }
 
@@ -136,14 +142,26 @@ export interface ThemeColorPreset {
   hex: string;
 }
 
+export interface ReminderItem {
+  id: string;
+  date: string; // dd-mm-yyyy
+  time: string; // HH:mm
+  event: string;
+  stopped?: boolean;
+  snoozedCount?: number;
+  createdAt: string;
+}
+
 export interface DashboardReservedData {
   profile: ProfileConfig;
   ongoing: OngoingWorkflowItem;
   useAutoRunningText: boolean;
   runningTexts: string[];
+  dailyMessages?: Record<string, string>;
   customHolidays: CustomHoliday[];
   incomingProjects: ProjectItem[];
   finishedProjects: ProjectItem[];
+  reminders?: ReminderItem[];
 }
 
 export const THEME_COLOR_PRESETS: ThemeColorPreset[] = [
@@ -176,7 +194,9 @@ export const DEFAULT_RESERVED_DATA: DashboardReservedData = {
   },
   useAutoRunningText: true,
   runningTexts: [],
+  dailyMessages: {},
   customHolidays: [],
+  reminders: [],
   incomingProjects: [
     {
       id: 'prj-101',

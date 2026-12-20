@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
@@ -27,8 +27,10 @@ import {
 import {
   computeProjectWorkflowSummary,
   getToneTextClass,
+  parseSurveyDateToUtcMs,
 } from '../utils/workflowStatus';
 import { DrumDatePicker } from './DrumDatePicker';
+import { FinishedTimelineView } from './FinishedTimelineView';
 import { WorkflowStageBlock } from './WorkflowStageBlock';
 
 interface ProjectWorkspaceProps {
@@ -61,8 +63,29 @@ export function ProjectWorkspace({
   onDeleteProject,
 }: ProjectWorkspaceProps) {
   const [isFinishedOpen, setIsFinishedOpen] = useState(false);
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 1024 : false
+  );
   const [searchQuery, setSearchQuery] = useState('');
+  const [isSearchOpen, setIsSearchOpen] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchContainerRef = useRef<HTMLDivElement | null>(null);
+  const [finishedSearchQuery, setFinishedSearchQuery] = useState('');
+  const [isFinishedSearchOpen, setIsFinishedSearchOpen] = useState(false);
+  const finishedSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const finishedSearchContainerRef = useRef<HTMLDivElement | null>(null);
+  const [expandedFinishedId, setExpandedFinishedId] = useState<string | null>(null);
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  const useCompactIncoming = isFinishedOpen || isMobile;
   const [deleteConfirmTarget, setDeleteConfirmTarget] = useState<{
     id: string;
     list: 'incoming' | 'finished';
@@ -97,20 +120,124 @@ export function ProjectWorkspace({
   const [newSales, setNewSales] = useState('');
   const [editSales, setEditSales] = useState('');
 
+  useEffect(() => {
+    if (isSearchOpen) {
+      searchInputRef.current?.focus();
+    }
+  }, [isSearchOpen]);
+
+  useEffect(() => {
+    if (!isSearchOpen && !searchQuery) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(e.target as Node)
+      ) {
+        setSearchQuery('');
+        setIsSearchOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSearchQuery('');
+        setIsSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isSearchOpen, searchQuery]);
+
+  useEffect(() => {
+    if (isFinishedSearchOpen) {
+      finishedSearchInputRef.current?.focus();
+    }
+  }, [isFinishedSearchOpen]);
+
+  useEffect(() => {
+    if (!isFinishedSearchOpen && !finishedSearchQuery) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        finishedSearchContainerRef.current &&
+        !finishedSearchContainerRef.current.contains(e.target as Node)
+      ) {
+        setFinishedSearchQuery('');
+        setIsFinishedSearchOpen(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setFinishedSearchQuery('');
+        setIsFinishedSearchOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isFinishedSearchOpen, finishedSearchQuery]);
+
+  const sortProjectsNewestFirst = (projects: ProjectItem[]): ProjectItem[] => {
+    const getIdTimestamp = (id: string): number => {
+      const m = /^prj-(\d+)$/.exec(id.trim());
+      return m ? Number(m[1]) : 0;
+    };
+
+    return projects
+      .map((item, originalIndex) => ({ item, originalIndex }))
+      .sort((a, b) => {
+        const tsDiff = getIdTimestamp(b.item.id) - getIdTimestamp(a.item.id);
+        if (tsDiff !== 0) return tsDiff;
+        const dateA = parseSurveyDateToUtcMs(a.item.surveyDate) ?? 0;
+        const dateB = parseSurveyDateToUtcMs(b.item.surveyDate) ?? 0;
+        if (dateB !== dateA) return dateB - dateA;
+        return a.originalIndex - b.originalIndex;
+      })
+      .map((entry) => entry.item);
+  };
+
   const filteredIncoming = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    if (!q) return incomingProjects;
-    return incomingProjects.filter((item) => {
-      const title = formatProjectTitle(item).toLowerCase();
-      return (
-        title.includes(q) ||
-        item.clientName.toLowerCase().includes(q) ||
-        item.location.toLowerCase().includes(q) ||
-        item.surveyDate.toLowerCase().includes(q) ||
-        item.notes.toLowerCase().includes(q)
-      );
-    });
+    const base = !q
+      ? incomingProjects
+      : incomingProjects.filter((item) => {
+          const title = formatProjectTitle(item).toLowerCase();
+          return (
+            title.includes(q) ||
+            item.clientName.toLowerCase().includes(q) ||
+            item.location.toLowerCase().includes(q) ||
+            item.surveyDate.toLowerCase().includes(q) ||
+            (item.sales ?? '').toLowerCase().includes(q) ||
+            item.notes.toLowerCase().includes(q)
+          );
+        });
+
+    // Always put newer projects on top in Proyek Masuk
+    return sortProjectsNewestFirst(base);
   }, [incomingProjects, searchQuery]);
+
+  const sortedFinished = useMemo(() => {
+    const q = finishedSearchQuery.trim().toLowerCase();
+    const base = !q
+      ? finishedProjects
+      : finishedProjects.filter((item) => {
+          const title = formatProjectTitle(item).toLowerCase();
+          return (
+            title.includes(q) ||
+            item.clientName.toLowerCase().includes(q) ||
+            item.location.toLowerCase().includes(q) ||
+            item.surveyDate.toLowerCase().includes(q) ||
+            (item.sales ?? '').toLowerCase().includes(q) ||
+            item.notes.toLowerCase().includes(q)
+          );
+        });
+    return sortProjectsNewestFirst(base);
+  }, [finishedProjects, finishedSearchQuery]);
 
   const handleCreateProject = (e: React.FormEvent) => {
     e.preventDefault();
@@ -141,7 +268,7 @@ export function ProjectWorkspace({
   };
 
   const toggleExpand = (id: string) => {
-    setExpandedIds((prev) => ({ ...prev, [id]: !prev[id] }));
+    setExpandedIds((prev) => (prev[id] ? {} : { [id]: true }));
   };
 
   const startEdit = (project: ProjectItem) => {
@@ -169,50 +296,129 @@ export function ProjectWorkspace({
 
   return (
     <main className="flex-1 min-h-0 w-full flex overflow-hidden bg-slate-50 dark:bg-slate-950 transition-colors duration-200">
-      {/* LEFT SECTION: PROYEK MASUK (Full screen default, 50% width when PROYEK SELESAI is opened) */}
+      {/* LEFT COLLAPSED STRIP ON PHONE & TABLET: PROYEK MASUK (only when PROYEK SELESAI is open below lg) */}
+      {isFinishedOpen && (
+        <aside
+          aria-label="Proyek Masuk (Tutup)"
+          className="lg:hidden w-[36px] md:w-[40px] shrink-0 h-full bg-slate-100 dark:bg-slate-950 border-r border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between py-3 transition-colors duration-200"
+        >
+          <button
+            type="button"
+            onClick={() => setIsFinishedOpen(false)}
+            aria-expanded={false}
+            aria-label="Buka panel Proyek Masuk"
+            title="Buka PROYEK MASUK"
+            className="group w-full h-full flex flex-col items-center justify-between py-1 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
+          >
+            <span className="w-6 h-6 rounded flex items-center justify-center bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] group-hover:bg-[var(--theme-accent)] group-hover:text-[var(--theme-accent-contrast)] transition-colors duration-150">
+              <ChevronRight className="w-4 h-4" />
+            </span>
+
+            <span
+              className="font-display text-[11px] font-bold tracking-[0.18em] uppercase select-none whitespace-nowrap"
+              style={{
+                writingMode: 'vertical-rl',
+                transform: 'rotate(180deg)',
+              }}
+            >
+              PROYEK MASUK
+            </span>
+
+            <span
+              className="font-mono-tabular text-[11px] font-bold px-1 py-0.5 rounded"
+              style={{
+                color: 'var(--theme-accent-text)',
+              }}
+            >
+              {incomingProjects.length}
+            </span>
+          </button>
+        </aside>
+      )}
+
+      {/* LEFT SECTION: PROYEK MASUK (Full screen default, 50% width when PROYEK SELESAI is opened on PC, hidden on mobile when PROYEK SELESAI is open) */}
       <section
         aria-label="Proyek Masuk"
         className={`${
-          isFinishedOpen ? 'w-1/2' : 'flex-1'
-        } min-w-0 h-full flex flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-colors duration-200`}
+          isFinishedOpen ? 'hidden lg:flex lg:w-1/2' : 'flex-1 flex'
+        } min-w-0 h-full flex-col bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 transition-colors duration-200`}
       >
         {/* Panel Header */}
-        <div className="px-4 md:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="font-display text-base md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+        <div className="px-3 md:px-6 py-2.5 md:py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 md:gap-3 flex-nowrap shrink-0">
+          <div className="flex items-center shrink-0">
+            <h2 className="font-display text-sm md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
               PROYEK MASUK
             </h2>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Cari klien, lokasi, atau catatan..."
-                aria-label="Cari proyek masuk"
-                className="h-8 pl-8 pr-3 w-48 md:w-64 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1"
-              />
-            </div>
+          <div className="flex items-center justify-end gap-1.5 md:gap-2 flex-1 min-w-0">
+            {/* Collapsible Search (expands to the left on phone without cutting PROYEK MASUK) */}
+            {isSearchOpen || searchQuery ? (
+              <div ref={searchContainerRef} className="relative flex-1 min-w-0 max-w-[260px] lg:flex-none lg:w-64">
+                <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onBlur={() => {
+                    if (!searchQuery.trim()) {
+                      setIsSearchOpen(false);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      setSearchQuery('');
+                      setIsSearchOpen(false);
+                    }
+                  }}
+                  placeholder="Cari proyek..."
+                  aria-label="Cari proyek masuk"
+                  className="h-8 pl-8 pr-7 w-full text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1"
+                />
+                <button
+                  type="button"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => {
+                    setSearchQuery('');
+                    setIsSearchOpen(false);
+                  }}
+                  title="Tutup pencarian"
+                  aria-label="Tutup pencarian"
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setIsSearchOpen(true)}
+                title="Cari proyek masuk"
+                aria-label="Buka pencarian proyek masuk"
+                className="h-8 w-8 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+              >
+                <Search className="w-3.5 h-3.5" />
+              </button>
+            )}
 
-            {/* Add Project CTA */}
+            {/* Add Project CTA (icon-only on phone, full label on PC) */}
             <button
               type="button"
               onClick={() => {
                 setSurveyDateError('');
                 setIsAddModalOpen(true);
               }}
-              className="h-8 px-3 rounded-md text-xs font-semibold inline-flex items-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
+              title="Tambah Proyek"
+              aria-label="Tambah Proyek"
+              className="h-8 w-8 lg:w-auto lg:px-3 rounded-md text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-opacity hover:opacity-90 whitespace-nowrap shrink-0 cursor-pointer"
               style={{
                 backgroundColor: 'var(--theme-accent)',
                 color: 'var(--theme-accent-contrast)',
               }}
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>Tambah Proyek</span>
+              <span className="hidden lg:inline">Tambah Proyek</span>
             </button>
           </div>
         </div>
@@ -247,16 +453,16 @@ export function ProjectWorkspace({
             <div>
               {/* Sticky Column Headers */}
               <div
-                className={`sticky top-0 z-10 bg-slate-50 dark:bg-slate-950/90 border-b border-slate-200 dark:border-slate-800 pl-[48px] pr-5 md:pl-[52px] md:pr-6 py-2 grid items-center gap-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider ${
+                className={`sticky top-0 z-10 bg-slate-50 dark:bg-slate-950/90 border-b border-slate-200 dark:border-slate-800 pl-3 pr-3 lg:pl-[52px] lg:pr-6 py-2 grid items-center gap-2 lg:gap-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider ${
                   isFinishedOpen
-                    ? 'grid-cols-[80px_minmax(0,1fr)_88px] md:grid-cols-[88px_minmax(0,1fr)_92px]'
-                    : 'grid-cols-[84px_minmax(0,1fr)_172px_112px] md:grid-cols-[92px_minmax(0,1fr)_204px_144px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
+                    ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                    : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                 }`}
               >
                 <div>Survei</div>
                 <div>Nama Proyek</div>
-                {!isFinishedOpen && (
-                  <div className="grid grid-cols-[90px_76px] md:grid-cols-[112px_84px] lg:grid-cols-[116px_84px] gap-1.5 md:gap-2">
+                {!useCompactIncoming && (
+                  <div className="hidden lg:grid grid-cols-[116px_84px] gap-2">
                     <div>Status</div>
                     <div className="text-right">Deadline</div>
                   </div>
@@ -277,28 +483,24 @@ export function ProjectWorkspace({
                   );
 
                   const statusDeadlineCell = (
-                    <div className={`${isFinishedOpen ? 'mt-0.5' : 'pt-0.5'} min-w-0`}>
+                    <div className={`${useCompactIncoming ? 'mt-0.5' : 'pt-0.5'} min-w-0`}>
                       <div
-                        className={`grid items-baseline text-[11px] leading-tight ${
-                          isFinishedOpen
-                            ? 'grid-cols-[88px_84px] md:grid-cols-[92px_88px] gap-2'
-                            : 'grid-cols-[90px_76px] md:grid-cols-[112px_84px] lg:grid-cols-[116px_84px] gap-1.5 md:gap-2'
+                        className={`text-[11px] leading-tight ${
+                          useCompactIncoming
+                            ? 'flex items-baseline justify-between gap-2 lg:grid lg:grid-cols-[80px_84px] lg:gap-2'
+                            : 'grid grid-cols-[116px_84px] items-baseline gap-2'
                         }`}
                       >
                         <div
-                          className={`font-semibold leading-tight ${
-                            summary.deadlineTone === 'red' ||
-                            summary.deadlineTone === 'yellow' ||
-                            summary.deadlineTone === 'done'
-                              ? getToneTextClass(summary.deadlineTone)
-                              : 'text-slate-800 dark:text-slate-200'
-                          }`}
+                          className={`font-semibold leading-tight min-w-0 ${getToneTextClass(
+                            summary.deadlineTone
+                          )}`}
                         >
                           {summary.statusText}
                         </div>
                         <div
-                          className={`font-mono-tabular font-semibold leading-tight whitespace-nowrap ${
-                            isFinishedOpen ? 'text-left' : 'text-right'
+                          className={`font-mono-tabular font-semibold leading-tight whitespace-nowrap shrink-0 ${
+                            useCompactIncoming ? 'text-right lg:text-left' : 'text-right'
                           } ${getToneTextClass(summary.deadlineTone)}`}
                         >
                           {summary.deadlineText}
@@ -307,7 +509,7 @@ export function ProjectWorkspace({
                       {summary.warningText && (
                         <div
                           className={`mt-[1px] text-[10px] font-semibold leading-none ${
-                            isFinishedOpen ? 'pl-[96px] md:pl-[100px] text-left' : 'text-right'
+                            useCompactIncoming ? 'text-right lg:text-left lg:pl-[88px]' : 'text-right'
                           } ${getToneTextClass(summary.deadlineTone)}`}
                         >
                           {summary.warningText}
@@ -336,46 +538,80 @@ export function ProjectWorkspace({
                           />
 
                           <div className="py-1 space-y-1">
-                            {/* Parent Project Header & Description (exact left/right alignment with collapsed rows) */}
+                            {/* Parent Project Header & Description (exact left/right alignment with collapsed rows on PC; stacked edit/trash below Survei on mobile) */}
                             <div
-                              className={`pl-[39px] pr-[11px] py-[4px] grid items-start gap-3 ${
+                              className={`pl-3 pr-2.5 lg:pl-[39px] lg:pr-[11px] py-[4px] grid items-start gap-2 lg:gap-3 ${
                                 isFinishedOpen
-                                  ? 'grid-cols-[80px_minmax(0,1fr)_88px] md:grid-cols-[88px_minmax(0,1fr)_92px]'
-                                  : 'grid-cols-[84px_minmax(0,1fr)_172px_112px] md:grid-cols-[92px_minmax(0,1fr)_204px_144px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
+                                  ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                                  : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                               }`}
                             >
-                              <div className="font-mono-tabular text-[11px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap pt-0.5 leading-tight">
+                              <div className="font-mono-tabular text-[10.5px] lg:text-[11px] font-medium text-slate-600 dark:text-slate-300 pt-0.5 leading-tight">
                                 {surveyParts.dayLine && (
                                   <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                                     {surveyParts.dayLine}
                                   </div>
                                 )}
-                                <div>{surveyParts.dateLine}</div>
+                                <div className="lg:hidden leading-[1.15]">
+                                  <div>{surveyParts.dayMonthLine}</div>
+                                  <div>{surveyParts.yearLine}</div>
+                                </div>
+                                <div className="hidden lg:block whitespace-nowrap">
+                                  {surveyParts.dateLine}
+                                </div>
+
+                                {/* Mobile/Tablet Edit & Trash buttons below Survei date */}
+                                <div className="lg:hidden mt-1.5 flex items-center gap-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => startEdit(project)}
+                                    title="Edit proyek"
+                                    aria-label={`Edit ${projectTitle}`}
+                                    className="h-5 w-5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <Pencil className="w-2.5 h-2.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      setDeleteConfirmTarget({ id: project.id, list: 'incoming' })
+                                    }
+                                    title="Hapus proyek"
+                                    aria-label={`Hapus ${projectTitle}`}
+                                    className="h-5 w-5 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <Trash2 className="w-2.5 h-2.5" />
+                                  </button>
+                                </div>
                               </div>
 
                               <div className="min-w-0">
                                 <div
                                   title={projectTitle}
-                                  className={`text-xs md:text-[13px] font-semibold text-slate-900 dark:text-slate-100 leading-tight hover:text-[var(--theme-accent)] transition-colors duration-150 ${
-                                    isFinishedOpen ? 'truncate' : ''
+                                  style={{ color: 'var(--theme-accent)' }}
+                                  className={`text-xs md:text-[13px] font-semibold leading-tight transition-colors duration-150 ${
+                                    useCompactIncoming ? 'break-words lg:truncate' : ''
                                   }`}
                                 >
                                   {projectTitle}
                                 </div>
                                 {project.sales && (
-                                  <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
-                                    {project.sales}
+                                  <p
+                                    style={{ color: 'var(--theme-accent-bright)' }}
+                                    className="text-[11px] font-bold leading-tight"
+                                  >
+                                    ({project.sales})
                                   </p>
                                 )}
                                 {project.notes && (
-                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-tight">
+                                  <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-tight break-words">
                                     {project.notes}
                                   </p>
                                 )}
-                                {isFinishedOpen && statusDeadlineCell}
+                                {useCompactIncoming && statusDeadlineCell}
                               </div>
 
-                              {!isFinishedOpen && statusDeadlineCell}
+                              {!useCompactIncoming && statusDeadlineCell}
 
                               <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                                 <button
@@ -383,7 +619,7 @@ export function ProjectWorkspace({
                                   onClick={() => startEdit(project)}
                                   title="Edit proyek"
                                   aria-label={`Edit ${projectTitle}`}
-                                  className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  className="hidden lg:inline-flex h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 items-center justify-center transition-colors cursor-pointer"
                                 >
                                   <Pencil className="w-3 h-3" />
                                 </button>
@@ -395,7 +631,7 @@ export function ProjectWorkspace({
                                   }
                                   title="Hapus proyek"
                                   aria-label={`Hapus ${projectTitle}`}
-                                  className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  className="hidden lg:inline-flex h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 items-center justify-center transition-colors cursor-pointer"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -418,8 +654,8 @@ export function ProjectWorkspace({
                               </div>
                             </div>
 
-                            {/* Children Workflow Sections (10px offset from parent content) */}
-                            <div className="ml-[29px] mr-[11px] space-y-[3px]">
+                            {/* Children Workflow Sections (6px gap matching left theme frame width) */}
+                            <div className="ml-[12px] mr-[8px] md:mr-[11px] space-y-[3px]">
                               {/* First Child: LAPORAN SURVEI (No deadline) */}
                               <div className="relative rounded-lg border border-slate-200/90 dark:border-slate-800 bg-white dark:bg-slate-900">
                                 <div
@@ -466,18 +702,65 @@ export function ProjectWorkspace({
                                   stage={project.gambarKasar}
                                   deadlineText={summary.gambarKasarDeadlineText}
                                   deadlineTone={summary.gambarKasarTone}
-                                  compactLayout={isFinishedOpen}
+                                  compactLayout={useCompactIncoming}
                                   synologyUrl={synologyUrl}
-                                  onChangeStage={(nextGambarKasar) =>
-                                    onUpdateIncomingProject(project.id, {
-                                      gambarKasar: nextGambarKasar,
-                                    })
-                                  }
+                                  onChangeStage={(nextGambarKasar) => {
+                                    const hasPeProgress =
+                                      project.prosesEstimasi.checked ||
+                                      project.prosesEstimasi.revisions.length > 0 ||
+                                      project.prosesEstimasi.synologyUploaded;
+                                    const isNewGkRevision =
+                                      nextGambarKasar.revisions.length >
+                                      project.gambarKasar.revisions.length;
+                                    const nextHasAnyRevs =
+                                      nextGambarKasar.revisions.length > 0 ||
+                                      project.prosesEstimasi.revisions.length > 0;
+                                    const nextLastRevisedDateKey = isNewGkRevision
+                                      ? getWibTimeParts().dateKey
+                                      : nextHasAnyRevs
+                                      ? project.lastRevisedDateKey
+                                      : undefined;
+
+                                    if (isNewGkRevision && hasPeProgress) {
+                                      const updatedPeRevisions =
+                                        project.prosesEstimasi.revisions.map(
+                                          (rev, idx, arr) =>
+                                            idx === arr.length - 1
+                                              ? { ...rev, revisiClicked: true }
+                                              : rev
+                                        );
+                                      updatedPeRevisions.push({
+                                        id: `rev-${Date.now()}-pe-${updatedPeRevisions.length + 1}`,
+                                        description: '',
+                                        checked: false,
+                                        revisiClicked: false,
+                                      });
+                                      onUpdateIncomingProject(project.id, {
+                                        gambarKasar: nextGambarKasar,
+                                        prosesEstimasi: {
+                                          ...project.prosesEstimasi,
+                                          revisiClicked: true,
+                                          descriptionExpanded: true,
+                                          revisions: updatedPeRevisions,
+                                          synologyUploaded: false,
+                                          synologyCheckedAt: undefined,
+                                        },
+                                        lastRevisedDateKey: nextLastRevisedDateKey,
+                                        selesaiClicked: false,
+                                        selesaiCheckedAt: undefined,
+                                      });
+                                    } else {
+                                      onUpdateIncomingProject(project.id, {
+                                        gambarKasar: nextGambarKasar,
+                                        lastRevisedDateKey: nextLastRevisedDateKey,
+                                      });
+                                    }
+                                  }}
                                 />
                               )}
 
                               {/* Third Child: PROSES ESTIMASI */}
-                              {summary.isGambarKasarDone && (
+                              {summary.showProsesEstimasi && (
                                 <WorkflowStageBlock
                                   stageName="PROSES ESTIMASI"
                                   stageLabelTitle="Proses Estimasi"
@@ -486,19 +769,32 @@ export function ProjectWorkspace({
                                   stage={project.prosesEstimasi}
                                   deadlineText={summary.prosesEstimasiDeadlineText}
                                   deadlineTone={summary.prosesEstimasiTone}
-                                  compactLayout={isFinishedOpen}
+                                  compactLayout={useCompactIncoming}
                                   synologyUrl={synologyUrl}
-                                  onChangeStage={(nextProsesEstimasi) =>
+                                  onChangeStage={(nextProsesEstimasi) => {
+                                    const isNewPeRevision =
+                                      nextProsesEstimasi.revisions.length >
+                                      project.prosesEstimasi.revisions.length;
+                                    const nextHasAnyRevs =
+                                      project.gambarKasar.revisions.length > 0 ||
+                                      nextProsesEstimasi.revisions.length > 0;
+                                    const nextLastRevisedDateKey = isNewPeRevision
+                                      ? getWibTimeParts().dateKey
+                                      : nextHasAnyRevs
+                                      ? project.lastRevisedDateKey
+                                      : undefined;
+
                                     onUpdateIncomingProject(project.id, {
                                       prosesEstimasi: nextProsesEstimasi,
+                                      lastRevisedDateKey: nextLastRevisedDateKey,
                                       selesaiClicked: nextProsesEstimasi.synologyUploaded
                                         ? project.selesaiClicked
                                         : false,
                                       selesaiCheckedAt: nextProsesEstimasi.synologyUploaded
                                         ? project.selesaiCheckedAt
                                         : undefined,
-                                    })
-                                  }
+                                    });
+                                  }}
                                 />
                               )}
 
@@ -572,48 +868,87 @@ export function ProjectWorkspace({
                       ) : (
                         /* Collapsed Project Row */
                         <div
-                          className={`pl-[48px] pr-5 md:pl-[52px] md:pr-6 py-1.5 grid items-start gap-3 ${
+                          className={`pl-3 pr-3 lg:pl-[52px] lg:pr-6 py-1.5 grid items-start gap-2 lg:gap-3 ${
                             isFinishedOpen
-                              ? 'grid-cols-[80px_minmax(0,1fr)_88px] md:grid-cols-[88px_minmax(0,1fr)_92px]'
-                              : 'grid-cols-[84px_minmax(0,1fr)_172px_112px] md:grid-cols-[92px_minmax(0,1fr)_204px_144px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
+                              ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                              : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                           }`}
                         >
-                          <div className="font-mono-tabular text-[11px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap pt-0.5 leading-tight">
+                          <div className="font-mono-tabular text-[10.5px] lg:text-[11px] font-medium text-slate-600 dark:text-slate-300 pt-0.5 leading-tight">
                             {surveyParts.dayLine && (
                               <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
                                 {surveyParts.dayLine}
                               </div>
                             )}
-                            <div>{surveyParts.dateLine}</div>
+                            <div className="lg:hidden leading-[1.15]">
+                              <div>{surveyParts.dayMonthLine}</div>
+                              <div>{surveyParts.yearLine}</div>
+                            </div>
+                            <div className="hidden lg:block whitespace-nowrap">
+                              {surveyParts.dateLine}
+                            </div>
+
+                            {/* Mobile/Tablet Edit & Trash buttons below Survei date */}
+                            <div className="lg:hidden mt-1.5 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEdit(project)}
+                                title="Edit proyek"
+                                aria-label={`Edit ${projectTitle}`}
+                                className={`h-5 w-5 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                  isEditing
+                                    ? 'border-slate-900 dark:border-slate-200 bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900'
+                                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                                }`}
+                              >
+                                <Pencil className="w-2.5 h-2.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirmTarget({ id: project.id, list: 'incoming' })
+                                }
+                                title="Hapus proyek"
+                                aria-label={`Hapus ${projectTitle}`}
+                                className="h-5 w-5 rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
                           </div>
 
                           <div className="min-w-0">
                             <div
                               title={projectTitle}
-                              className={`text-xs md:text-[13px] font-medium text-slate-900 dark:text-slate-100 leading-tight hover:text-[var(--theme-accent)] transition-colors duration-150 ${
-                                isFinishedOpen ? 'truncate' : ''
+                              style={{ color: 'var(--theme-accent)' }}
+                              className={`text-xs md:text-[13px] font-medium leading-tight transition-colors duration-150 ${
+                                useCompactIncoming ? 'break-words lg:truncate' : ''
                               }`}
                             >
                               {projectTitle}
                             </div>
                             {project.sales && (
-                              <p className="text-[11px] font-bold text-slate-700 dark:text-slate-300 leading-tight">
-                                {project.sales}
+                              <p
+                                style={{ color: 'var(--theme-accent-bright)' }}
+                                className="text-[11px] font-bold leading-tight"
+                              >
+                                ({project.sales})
                               </p>
                             )}
                             {project.notes && (
                               <p
                                 className={`text-[11px] text-slate-600 dark:text-slate-400 leading-tight ${
-                                  isFinishedOpen ? 'line-clamp-2' : 'line-clamp-1'
+                                  useCompactIncoming ? 'line-clamp-2' : 'line-clamp-1'
                                 }`}
                               >
                                 {project.notes}
                               </p>
                             )}
-                            {isFinishedOpen && statusDeadlineCell}
+                            {useCompactIncoming && statusDeadlineCell}
                           </div>
 
-                          {!isFinishedOpen && statusDeadlineCell}
+                          {!useCompactIncoming && statusDeadlineCell}
 
                           <div className="inline-flex items-center justify-end gap-1.5 whitespace-nowrap">
                             <button
@@ -621,7 +956,7 @@ export function ProjectWorkspace({
                               onClick={() => startEdit(project)}
                               title="Edit proyek"
                               aria-label={`Edit ${projectTitle}`}
-                              className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                              className={`hidden lg:inline-flex h-6 w-6 rounded border items-center justify-center transition-colors cursor-pointer ${
                                 isEditing
                                   ? 'border-slate-900 dark:border-slate-200 bg-slate-900 text-white dark:bg-slate-200 dark:text-slate-900'
                                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
@@ -637,7 +972,7 @@ export function ProjectWorkspace({
                               }
                               title="Hapus proyek"
                               aria-label={`Hapus ${projectTitle}`}
-                              className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              className="hidden lg:inline-flex h-6 w-6 rounded border border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 items-center justify-center transition-colors cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -664,11 +999,11 @@ export function ProjectWorkspace({
         </div>
       </section>
 
-      {/* RIGHT SECTION: PROYEK SELESAI (Collapsed 40px by default, 50% width when opened) */}
+      {/* RIGHT SECTION: PROYEK SELESAI (Collapsed 36/40px by default, 50% width on PC / full remaining width on mobile when opened) */}
       {!isFinishedOpen ? (
         <aside
           aria-label="Proyek Selesai (Tutup)"
-          className="w-[40px] shrink-0 h-full bg-slate-100 dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between py-3 transition-colors duration-200"
+          className="w-[36px] md:w-[40px] shrink-0 h-full bg-slate-100 dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 flex flex-col items-center justify-between py-3 transition-colors duration-200"
         >
           <button
             type="button"
@@ -678,7 +1013,7 @@ export function ProjectWorkspace({
             title="Buka PROYEK SELESAI"
             className="group w-full h-full flex flex-col items-center justify-between py-1 text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2"
           >
-            <span className="w-6 h-6 rounded flex items-center justify-center bg-[var(--theme-accent-soft)] text-[var(--theme-accent)] group-hover:bg-[var(--theme-accent)] group-hover:text-[var(--theme-accent-contrast)] transition-colors duration-150">
+            <span className="w-6 h-6 rounded flex items-center justify-center bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] group-hover:bg-[var(--theme-accent)] group-hover:text-[var(--theme-accent-contrast)] transition-colors duration-150">
               <ChevronLeft className="w-4 h-4" />
             </span>
 
@@ -695,7 +1030,7 @@ export function ProjectWorkspace({
             <span
               className="font-mono-tabular text-[11px] font-bold px-1 py-0.5 rounded"
               style={{
-                color: 'var(--theme-accent)',
+                color: 'var(--theme-accent-text)',
               }}
             >
               {finishedProjects.length}
@@ -705,41 +1040,291 @@ export function ProjectWorkspace({
       ) : (
         <section
           aria-label="Proyek Selesai"
-          className="w-1/2 min-w-0 h-full flex flex-col bg-slate-50/70 dark:bg-slate-950 transition-colors duration-200"
+          className="flex-1 lg:flex-none lg:w-1/2 min-w-0 h-full flex flex-col bg-slate-50/70 dark:bg-slate-950 transition-colors duration-200"
         >
           {/* Expanded Header */}
-          <div className="px-4 md:px-6 py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-3 shrink-0">
-            <div className="flex items-center gap-3 min-w-0">
-              <h2 className="font-display text-base md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
+          <div className="px-3 md:px-6 py-2.5 md:py-3.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-between gap-2 md:gap-3 flex-nowrap shrink-0">
+            <div className="flex items-center shrink-0">
+              <h2 className="font-display text-sm md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
                 PROYEK SELESAI
               </h2>
             </div>
 
-            <button
-              type="button"
-              onClick={() => setIsFinishedOpen(false)}
-              aria-expanded={true}
-              aria-label="Kecilkan panel Proyek Selesai"
-              title="Kecilkan PROYEK SELESAI"
-              className="w-7 h-7 rounded flex items-center justify-center bg-[var(--theme-accent-soft)] text-[var(--theme-accent)] hover:bg-[var(--theme-accent)] hover:text-[var(--theme-accent-contrast)] transition-colors duration-150 shrink-0 cursor-pointer"
-            >
-              <ChevronRight className="w-4 h-4" />
-            </button>
+            <div className="flex items-center justify-end gap-1.5 md:gap-2 flex-1 min-w-0">
+              {/* Collapsible Search (same system as Proyek Masuk across all views) */}
+              {isFinishedSearchOpen || finishedSearchQuery ? (
+                <div
+                  ref={finishedSearchContainerRef}
+                  className="relative flex-1 min-w-0 max-w-[260px] lg:flex-none lg:w-56"
+                >
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                  <input
+                    ref={finishedSearchInputRef}
+                    type="text"
+                    value={finishedSearchQuery}
+                    onChange={(e) => setFinishedSearchQuery(e.target.value)}
+                    onBlur={() => {
+                      if (!finishedSearchQuery.trim()) {
+                        setIsFinishedSearchOpen(false);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        setFinishedSearchQuery('');
+                        setIsFinishedSearchOpen(false);
+                      }
+                    }}
+                    placeholder="Cari proyek selesai..."
+                    aria-label="Cari proyek selesai"
+                    className="h-8 pl-8 pr-7 w-full text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1"
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      setFinishedSearchQuery('');
+                      setIsFinishedSearchOpen(false);
+                    }}
+                    title="Tutup pencarian"
+                    aria-label="Tutup pencarian"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-5 h-5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 inline-flex items-center justify-center cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setIsFinishedSearchOpen(true)}
+                  title="Cari proyek selesai"
+                  aria-label="Buka pencarian proyek selesai"
+                  className="h-8 w-8 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-500 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center transition-colors shrink-0 cursor-pointer"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => setIsFinishedOpen(false)}
+                aria-expanded={true}
+                aria-label="Kecilkan panel Proyek Selesai"
+                title="Kecilkan PROYEK SELESAI"
+                className="w-7 h-7 rounded flex items-center justify-center bg-[var(--theme-accent-soft)] text-[var(--theme-accent-text)] hover:bg-[var(--theme-accent)] hover:text-[var(--theme-accent-contrast)] transition-colors duration-150 shrink-0 cursor-pointer"
+              >
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            </div>
           </div>
 
           {/* Finished Projects List */}
-          <div className="flex-1 min-h-0 overflow-y-auto">
-            {finishedProjects.length === 0 ? (
+          <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden">
+            {sortedFinished.length === 0 ? (
               <div className="h-full min-h-[220px] flex flex-col items-center justify-center text-center px-6 py-12">
                 <p className="font-display text-sm font-semibold text-slate-900 dark:text-slate-100">
-                  Belum ada proyek selesai
+                  {finishedSearchQuery.trim()
+                    ? 'Proyek selesai tidak ditemukan'
+                    : 'Belum ada proyek selesai'}
                 </p>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 max-w-xs">
-                  Selesaikan seluruh tahap proyek masuk lalu klik tombol panah pada bagian SELESAI.
+                  {finishedSearchQuery.trim()
+                    ? 'Ubah kata kunci pencarian untuk menampilkan proyek selesai lainnya.'
+                    : 'Selesaikan seluruh tahap proyek masuk lalu klik tombol panah pada bagian SELESAI.'}
                 </p>
               </div>
             ) : (
-              <table className="w-full text-left border-collapse">
+              <>
+                {/* Phone & Tablet (portrait + landscape) Stacked List with read-only expandable timeline */}
+                <div className="xl:hidden divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
+                  {sortedFinished.map((project) => {
+                    const projectTitle = formatProjectTitle(project);
+                    const surveyParts = formatSurveyDateParts(project.surveyDate);
+                    const isDeal = Boolean(project.isDeal);
+                    const isFinishedExpanded = expandedFinishedId === project.id;
+                    return (
+                      <div
+                        key={project.id}
+                        className={`p-3 space-y-2 transition-colors ${
+                          isDeal
+                            ? 'bg-emerald-50 dark:bg-emerald-950/45'
+                            : 'bg-white/60 dark:bg-slate-900/40'
+                        }`}
+                      >
+                        <div className="grid grid-cols-[56px_minmax(0,1fr)_auto] items-start gap-2">
+                          {/* Column 1: Survei date + Restore & Trash buttons below */}
+                          <div
+                            className={`font-mono-tabular text-[10.5px] leading-tight ${
+                              isDeal
+                                ? 'text-emerald-700 dark:text-emerald-300'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }`}
+                          >
+                            {surveyParts.dayLine && (
+                              <div
+                                className={`text-[10px] font-semibold ${
+                                  isDeal
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-slate-400 dark:text-slate-500'
+                                }`}
+                              >
+                                {surveyParts.dayLine}
+                              </div>
+                            )}
+                            <div className="leading-[1.15]">
+                              <div>{surveyParts.dayMonthLine}</div>
+                              <div>{surveyParts.yearLine}</div>
+                            </div>
+
+                            <div className="mt-1.5 flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setRestoreConfirmId(project.id)}
+                                title="Kembalikan ke Proyek Masuk untuk menyunting"
+                                aria-label="Kembalikan ke Proyek Masuk untuk menyunting"
+                                className={`h-5 w-5 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                  isDeal
+                                    ? 'border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                                }`}
+                              >
+                                <RotateCcw className="w-2.5 h-2.5" />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDeleteConfirmTarget({ id: project.id, list: 'finished' })
+                                }
+                                title="Hapus proyek"
+                                aria-label={`Hapus ${projectTitle}`}
+                                className={`h-5 w-5 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                  isDeal
+                                    ? 'border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                    : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                <Trash2 className="w-2.5 h-2.5" />
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Column 2: Title, Sales, Notes, Deal Timestamp (only when DEAL is clicked) */}
+                          <div className="min-w-0">
+                            <div
+                              style={isDeal ? undefined : { color: 'var(--theme-accent)' }}
+                              className={`text-xs font-medium leading-tight break-words ${
+                                isDeal ? 'text-emerald-800 dark:text-emerald-200' : ''
+                              }`}
+                            >
+                              {projectTitle}
+                            </div>
+                            {project.sales && (
+                              <p
+                                style={
+                                  isDeal ? undefined : { color: 'var(--theme-accent-bright)' }
+                                }
+                                className={`text-[11px] font-bold leading-tight ${
+                                  isDeal ? 'text-emerald-800 dark:text-emerald-200' : ''
+                                }`}
+                              >
+                                ({project.sales})
+                              </p>
+                            )}
+                            {project.notes && (
+                              <p
+                                className={`text-[11px] leading-tight break-words ${
+                                  isDeal
+                                    ? 'text-emerald-700/90 dark:text-emerald-300/90'
+                                    : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                {project.notes}
+                              </p>
+                            )}
+                            {isDeal && project.dealAt && (
+                              <div className="mt-1">
+                                <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded border border-emerald-400/70 dark:border-emerald-700 bg-transparent font-mono-tabular text-[10px] font-medium whitespace-nowrap leading-none text-emerald-700 dark:text-emerald-300">
+                                  <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                  <span>{project.dealAt}</span>
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Column 3: DEAL button left of Chevron, top-aligned with project title */}
+                          <div className="inline-flex items-start gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => onToggleFinishedDeal(project.id)}
+                              aria-pressed={isDeal}
+                              title={isDeal ? 'Batalkan status DEAL' : 'Tandai proyek DEAL'}
+                              className={`h-6 px-2 rounded border text-[10px] font-bold tracking-wider uppercase transition-colors whitespace-nowrap cursor-pointer ${
+                                isDeal
+                                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600'
+                                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              DEAL
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setExpandedFinishedId((prev) =>
+                                  prev === project.id ? null : project.id
+                                )
+                              }
+                              aria-expanded={isFinishedExpanded}
+                              aria-label={
+                                isFinishedExpanded
+                                  ? `Tutup timeline ${projectTitle}`
+                                  : `Lihat timeline ${projectTitle}`
+                              }
+                              title={
+                                isFinishedExpanded ? 'Tutup timeline' : 'Lihat timeline'
+                              }
+                              className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                                isFinishedExpanded
+                                  ? ''
+                                  : isDeal
+                                  ? 'border-emerald-300 dark:border-emerald-700 bg-white/80 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300'
+                              }`}
+                              style={
+                                isFinishedExpanded
+                                  ? {
+                                      backgroundColor: isDeal
+                                        ? '#059669'
+                                        : 'var(--theme-accent)',
+                                      color: isDeal
+                                        ? '#FFFFFF'
+                                        : 'var(--theme-accent-contrast)',
+                                      borderColor: isDeal
+                                        ? '#059669'
+                                        : 'var(--theme-accent)',
+                                    }
+                                  : undefined
+                              }
+                            >
+                              <ChevronDown
+                                className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                                  isFinishedExpanded ? 'rotate-180' : 'rotate-0'
+                                }`}
+                              />
+                            </button>
+                          </div>
+                        </div>
+
+                        {isFinishedExpanded && (
+                          <FinishedTimelineView project={project} isDeal={isDeal} />
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Desktop Table (xl+) */}
+                <table className="hidden xl:table w-full text-left border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-100 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                   <tr>
                     <th className="py-2 pl-4 md:pl-6 pr-2.5 whitespace-nowrap">Survei</th>
@@ -751,7 +1336,7 @@ export function ProjectWorkspace({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
-                  {finishedProjects.map((project) => {
+                  {sortedFinished.map((project) => {
                     const projectTitle = formatProjectTitle(project);
                     const surveyParts = formatSurveyDateParts(project.surveyDate);
                     const isDeal = Boolean(project.isDeal);
@@ -786,23 +1371,23 @@ export function ProjectWorkspace({
                         </td>
                         <td className="py-1.5 px-2.5 align-top">
                           <div
+                            style={isDeal ? undefined : { color: 'var(--theme-accent)' }}
                             className={`text-xs md:text-[13px] font-medium leading-tight transition-colors duration-150 ${
-                              isDeal
-                                ? 'text-emerald-800 dark:text-emerald-200'
-                                : 'text-slate-800 dark:text-slate-200 hover:text-[var(--theme-accent)]'
+                              isDeal ? 'text-emerald-800 dark:text-emerald-200' : ''
                             }`}
                           >
                             {projectTitle}
                           </div>
                           {project.sales && (
                             <p
+                              style={
+                                isDeal ? undefined : { color: 'var(--theme-accent-bright)' }
+                              }
                               className={`text-[11px] font-bold leading-tight ${
-                                isDeal
-                                  ? 'text-emerald-800 dark:text-emerald-200'
-                                  : 'text-slate-700 dark:text-slate-300'
+                                isDeal ? 'text-emerald-800 dark:text-emerald-200' : ''
                               }`}
                             >
-                              {project.sales}
+                              ({project.sales})
                             </p>
                           )}
                           {project.notes && (
@@ -815,6 +1400,14 @@ export function ProjectWorkspace({
                             >
                               {project.notes}
                             </p>
+                          )}
+                          {isDeal && project.dealAt && (
+                            <div className="mt-1">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded border border-emerald-400/70 dark:border-emerald-700 bg-transparent font-mono-tabular text-[10px] font-medium whitespace-nowrap leading-none text-emerald-700 dark:text-emerald-300">
+                                <CheckCircle2 className="w-2.5 h-2.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                                <span>{project.dealAt}</span>
+                              </span>
+                            </div>
                           )}
                         </td>
                         <td className="py-1.5 px-2.5 text-right whitespace-nowrap align-top">
@@ -890,6 +1483,7 @@ export function ProjectWorkspace({
                   })}
                 </tbody>
               </table>
+              </>
             )}
           </div>
         </section>
@@ -901,25 +1495,25 @@ export function ProjectWorkspace({
           role="dialog"
           aria-modal="true"
           aria-label="Tambah Proyek"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 p-3 sm:p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 rounded-t-xl">
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+          <div className="w-full max-w-lg my-auto max-h-[85dvh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                 Tambah Proyek
               </h2>
               <button
                 type="button"
                 onClick={() => setIsAddModalOpen(false)}
                 aria-label="Tutup"
-                className="w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <form onSubmit={handleCreateProject} className="p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleCreateProject} className="p-3.5 sm:p-4 space-y-2.5 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Nama Klien
                   <input
@@ -928,7 +1522,7 @@ export function ProjectWorkspace({
                     value={newClientName}
                     onChange={(e) => setNewClientName(e.target.value)}
                     placeholder="Contoh: PT Nusantara Jaya"
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
 
@@ -940,7 +1534,7 @@ export function ProjectWorkspace({
                     value={newLocation}
                     onChange={(e) => setNewLocation(e.target.value)}
                     placeholder="Contoh: Jakarta Selatan"
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
 
@@ -966,7 +1560,7 @@ export function ProjectWorkspace({
                   <select
                     value={newSales}
                     onChange={(e) => setNewSales(e.target.value)}
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Pilih Sales --</option>
                     {salesOptions.map((salesName) => (
@@ -980,11 +1574,11 @@ export function ProjectWorkspace({
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
                   Catatan
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={newNotes}
                     onChange={(e) => setNewNotes(e.target.value)}
                     placeholder="Deskripsi singkat proyek..."
-                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full p-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
               </div>
@@ -1019,25 +1613,25 @@ export function ProjectWorkspace({
           role="dialog"
           aria-modal="true"
           aria-label="Edit Proyek"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 p-3 sm:p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-lg rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 rounded-t-xl">
-              <h2 className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
+          <div className="w-full max-w-lg my-auto max-h-[85dvh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+              <h2 className="font-display text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100">
                 Edit Proyek
               </h2>
               <button
                 type="button"
                 onClick={() => setEditingId(null)}
                 aria-label="Tutup"
-                className="w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
+                className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 cursor-pointer"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveEdit} className="p-5 space-y-4">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <form onSubmit={handleSaveEdit} className="p-3.5 sm:p-4 space-y-2.5 overflow-y-auto">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
                   Nama Klien
                   <input
@@ -1046,7 +1640,7 @@ export function ProjectWorkspace({
                     value={editClientName}
                     onChange={(e) => setEditClientName(e.target.value)}
                     placeholder="Contoh: PT Nusantara Jaya"
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
 
@@ -1058,7 +1652,7 @@ export function ProjectWorkspace({
                     value={editLocation}
                     onChange={(e) => setEditLocation(e.target.value)}
                     placeholder="Contoh: Jakarta Selatan"
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
 
@@ -1076,7 +1670,7 @@ export function ProjectWorkspace({
                   <select
                     value={editSales}
                     onChange={(e) => setEditSales(e.target.value)}
-                    className="mt-1 w-full h-9 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full h-8 px-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   >
                     <option value="">-- Pilih Sales --</option>
                     {salesOptions.map((salesName) => (
@@ -1090,11 +1684,11 @@ export function ProjectWorkspace({
                 <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 sm:col-span-2">
                   Catatan
                   <textarea
-                    rows={3}
+                    rows={2}
                     value={editNotes}
                     onChange={(e) => setEditNotes(e.target.value)}
                     placeholder="Deskripsi singkat proyek..."
-                    className="mt-1 w-full p-3 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                    className="mt-1 w-full p-2.5 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
                   />
                 </label>
               </div>

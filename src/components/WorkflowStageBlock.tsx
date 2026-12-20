@@ -204,7 +204,8 @@ export function WorkflowStageBlock({
         style={{ backgroundColor: 'var(--theme-accent)' }}
       />
 
-      <div className="pl-[14px] pr-2 py-[4px]">
+      <div className="pr-2 py-[4px]">
+        <div className="pl-[14px]">
         {/* Stage Header Row: Title (+ Timestamp in full mode) on Left, Optional Deadline + Buttons on Right */}
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
@@ -225,7 +226,7 @@ export function WorkflowStageBlock({
               </span>
             )}
             <div
-              className={`inline-flex items-center justify-end gap-1 shrink-0 ${
+              className={`hidden lg:inline-flex items-center justify-end gap-1 shrink-0 ${
                 !compactLayout ? 'min-w-[139px]' : ''
               }`}
             >
@@ -329,13 +330,13 @@ export function WorkflowStageBlock({
           </div>
         </div>
 
-        {/* Compact Responsive Sub-row: Timestamp + Deadline on same horizontal row, Deadline aligned with Parent Project Deadline */}
+        {/* Compact Responsive Sub-row: Timestamp + Deadline on same horizontal row, Deadline aligned with Parent Project Deadline on PC */}
         {compactLayout && (stage.checkedAt || deadlineText) && (
-          <div className="-mt-[3px] grid grid-cols-[175px_76px] md:grid-cols-[187px_84px] gap-2 items-center leading-none">
+          <div className="mt-[2px] lg:mt-[1px] flex items-center justify-between gap-2 lg:grid lg:grid-cols-[200px_1fr] lg:gap-0 leading-none">
             <div className="min-w-0 leading-none">
               <CheckedTimeBadge time={stage.checkedAt} />
             </div>
-            <div className="text-left leading-none">
+            <div className="text-right lg:text-left leading-none shrink-0">
               {deadlineText && (
                 <span
                   className={`font-mono-tabular text-[11px] font-semibold leading-none whitespace-nowrap ${getToneTextClass(
@@ -348,6 +349,102 @@ export function WorkflowStageBlock({
             </div>
           </div>
         )}
+
+        {/* Phone & Tablet Stage Action Buttons (below header row) */}
+        <div className="lg:hidden mt-1.5 flex items-center justify-end gap-1 flex-wrap">
+          <button
+            type="button"
+            onClick={() =>
+              setDescModal({
+                title: `${stageLabelTitle} proyek ${projectTitle}`,
+                value: stage.description,
+                target: { type: 'stage' },
+              })
+            }
+            title={`Deskripsi ${stageLabelTitle}`}
+            aria-label={`Deskripsi ${stageLabelTitle}`}
+            className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+          >
+            <Pencil className="w-3 h-3" />
+          </button>
+
+          <button
+            type="button"
+            onClick={handleStageRevisiClick}
+            aria-pressed={stage.revisiClicked}
+            title="Tambah Revisi"
+            className={`h-6 px-2 rounded border text-[10px] font-bold tracking-wider uppercase transition-colors whitespace-nowrap ${
+              stage.revisiClicked
+                ? 'cursor-default'
+                : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)] cursor-pointer'
+            }`}
+            style={
+              stage.revisiClicked
+                ? {
+                    backgroundColor: 'var(--theme-accent)',
+                    color: 'var(--theme-accent-contrast)',
+                    borderColor: 'var(--theme-accent)',
+                  }
+                : undefined
+            }
+          >
+            REVISI
+          </button>
+
+          {showStageCheckButton && (
+            <button
+              type="button"
+              onClick={handleStageCheckClick}
+              aria-pressed={stage.checked}
+              title={`Tandai ${stageLabelTitle} selesai`}
+              aria-label={`Tandai ${stageLabelTitle} selesai`}
+              className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                stage.checked
+                  ? ''
+                  : 'border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)]'
+              }`}
+              style={
+                stage.checked
+                  ? {
+                      backgroundColor: 'var(--theme-accent)',
+                      color: 'var(--theme-accent-contrast)',
+                      borderColor: 'var(--theme-accent)',
+                    }
+                  : undefined
+              }
+            >
+              <Check className="w-3 h-3" />
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleToggleStageDesc}
+            aria-expanded={stage.descriptionExpanded}
+            title={stage.descriptionExpanded ? 'Tutup detail' : 'Lihat detail'}
+            aria-label={`Toggle detail ${stageLabelTitle}`}
+            className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+              stage.descriptionExpanded
+                ? ''
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+            }`}
+            style={
+              stage.descriptionExpanded
+                ? {
+                    backgroundColor: 'var(--theme-accent)',
+                    color: 'var(--theme-accent-contrast)',
+                    borderColor: 'var(--theme-accent)',
+                  }
+                : undefined
+            }
+          >
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform duration-150 ${
+                stage.descriptionExpanded ? 'rotate-180' : 'rotate-0'
+              }`}
+            />
+          </button>
+        </div>
 
         {/* Collapsed Last Progress Summary (below title/timestamp, italic, same color as description) */}
         {!stage.descriptionExpanded && lastProgressText && (
@@ -369,9 +466,11 @@ export function WorkflowStageBlock({
           </div>
         )}
 
+        </div>
+
         {/* Grandchildren: REVISI #1, #2, ... */}
         {stage.descriptionExpanded && stage.revisions.length > 0 && (
-          <div className="mt-0.5 ml-[10px] space-y-0.5">
+          <div className="mt-0.5 ml-[12px] space-y-0.5">
             {stage.revisions.map((rev, idx) => {
               const revNumber = idx + 1;
               const revTitle = `REVISI ${stageName} #${revNumber}`;
@@ -406,7 +505,7 @@ export function WorkflowStageBlock({
                         )}
                       </div>
 
-                      <div className="inline-flex items-center gap-1 shrink-0">
+                      <div className="hidden lg:inline-flex items-center gap-1 shrink-0">
                         {/* 1) Pen icon */}
                         <button
                           type="button"
@@ -486,6 +585,72 @@ export function WorkflowStageBlock({
                         {rev.description}
                       </p>
                     )}
+
+                    {/* Phone & Tablet Revision Action Buttons (below row) */}
+                    <div className="lg:hidden mt-1.5 flex items-center justify-end gap-1 flex-wrap">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDescModal({
+                            title: `Revisi ${stageLabelTitle} #${revNumber} proyek ${projectTitle}`,
+                            value: rev.description,
+                            target: { type: 'revision', revisionId: rev.id },
+                          })
+                        }
+                        title={`Edit deskripsi ${revTitle}`}
+                        aria-label={`Edit deskripsi ${revTitle}`}
+                        className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Pencil className="w-3 h-3" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRevisionCheck(rev.id)}
+                        aria-pressed={rev.checked}
+                        title={`Tandai ${revTitle} selesai`}
+                        aria-label={`Tandai ${revTitle} selesai`}
+                        className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          rev.checked
+                            ? ''
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)]'
+                        }`}
+                        style={
+                          rev.checked
+                            ? {
+                                backgroundColor: 'var(--theme-accent)',
+                                color: 'var(--theme-accent-contrast)',
+                                borderColor: 'var(--theme-accent)',
+                              }
+                            : undefined
+                        }
+                      >
+                        <Check className="w-3 h-3" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => handleRevisionRevisi(rev.id)}
+                        aria-pressed={rev.revisiClicked}
+                        title="Tambah revisi berikutnya"
+                        className={`h-6 px-2 rounded border text-[10px] font-bold tracking-wider uppercase transition-colors whitespace-nowrap ${
+                          rev.revisiClicked
+                            ? 'cursor-default'
+                            : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:border-[var(--theme-accent)] hover:text-[var(--theme-accent)] cursor-pointer'
+                        }`}
+                        style={
+                          rev.revisiClicked
+                            ? {
+                                backgroundColor: 'var(--theme-accent)',
+                                color: 'var(--theme-accent-contrast)',
+                                borderColor: 'var(--theme-accent)',
+                              }
+                            : undefined
+                        }
+                      >
+                        REVISI
+                      </button>
+                    </div>
                   </div>
                 </div>
               );
@@ -495,7 +660,7 @@ export function WorkflowStageBlock({
 
         {/* Grandchild: UNGGAH ... KE SYNOLOGY! */}
         {stage.descriptionExpanded && showSynologySection && (
-          <div className="mt-0.5 ml-[10px]">
+          <div className="mt-0.5 ml-[12px]">
             <div className="relative rounded-md border border-slate-200/90 dark:border-slate-800 bg-slate-50/90 dark:bg-slate-950/70">
               <div
                 aria-hidden="true"
@@ -516,7 +681,7 @@ export function WorkflowStageBlock({
                     )}
                   </div>
 
-                  <div className="inline-flex items-center gap-1 shrink-0">
+                  <div className="hidden lg:inline-flex items-center gap-1 shrink-0">
                     <a
                       href={resolvedSynologyUrl}
                       target="_blank"
@@ -565,10 +730,58 @@ export function WorkflowStageBlock({
                 </div>
 
                 {compactLayout && stage.synologyUploaded && stage.synologyCheckedAt && (
-                  <div className="-mt-[3px] leading-none">
+                  <div className="mt-[2px] lg:-mt-[3px] leading-none">
                     <CheckedTimeBadge time={stage.synologyCheckedAt} />
                   </div>
                 )}
+
+                {/* Phone & Tablet Synology Action Buttons (below row) */}
+                <div className="lg:hidden mt-1.5 flex items-center justify-end gap-1">
+                  <a
+                    href={resolvedSynologyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Buka Synology Drive"
+                    aria-label="Buka Synology Drive"
+                    className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-[var(--theme-accent)] hover:text-[var(--theme-accent-contrast)] hover:border-[var(--theme-accent)] inline-flex items-center justify-center transition-colors cursor-pointer"
+                  >
+                    <Folder className="w-3 h-3" />
+                  </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (stage.synologyUploaded) {
+                        onChangeStage({
+                          ...stage,
+                          synologyUploaded: false,
+                          synologyCheckedAt: undefined,
+                        });
+                      } else {
+                        setShowSynologyReminder(true);
+                      }
+                    }}
+                    aria-pressed={stage.synologyUploaded}
+                    title="Konfirmasi sudah diunggah ke Synology"
+                    aria-label="Konfirmasi sudah diunggah ke Synology"
+                    className={`h-6 w-6 rounded border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                      stage.synologyUploaded
+                        ? ''
+                        : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-500 dark:text-slate-400 hover:bg-[var(--theme-accent)] hover:text-[var(--theme-accent-contrast)] hover:border-[var(--theme-accent)]'
+                    }`}
+                    style={
+                      stage.synologyUploaded
+                        ? {
+                            backgroundColor: 'var(--theme-accent)',
+                            color: 'var(--theme-accent-contrast)',
+                            borderColor: 'var(--theme-accent)',
+                          }
+                        : undefined
+                    }
+                  >
+                    <Check className="w-3 h-3" />
+                  </button>
+                </div>
               </div>
             </div>
           </div>
@@ -581,32 +794,32 @@ export function WorkflowStageBlock({
           role="dialog"
           aria-modal="true"
           aria-label={descModal.title}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+          className="fixed inset-0 z-50 flex items-start sm:items-center justify-center bg-black/50 p-3 sm:p-4 overflow-y-auto"
         >
-          <div className="w-full max-w-md rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4">
-              <h3 className="font-display text-sm md:text-base font-bold text-slate-900 dark:text-slate-100">
+          <div className="w-full max-w-md my-auto max-h-[85dvh] flex flex-col rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 shrink-0">
+              <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                 {descModal.title}
               </h3>
               <button
                 type="button"
                 onClick={() => setDescModal(null)}
                 aria-label="Tutup"
-                className="w-8 h-8 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100"
+                className="w-7 h-7 rounded-md border border-slate-200 dark:border-slate-700 flex items-center justify-center text-slate-500 hover:text-slate-900 dark:hover:text-slate-100 shrink-0"
               >
-                <X className="w-4 h-4" />
+                <X className="w-3.5 h-3.5" />
               </button>
             </div>
 
-            <form onSubmit={handleSaveDescription} className="p-5 space-y-4">
+            <form onSubmit={handleSaveDescription} className="p-3.5 space-y-2.5 overflow-y-auto">
               <textarea
-                rows={4}
+                rows={3}
                 value={descModal.value}
                 onChange={(e) =>
                   setDescModal({ ...descModal, value: e.target.value })
                 }
                 placeholder="Masukkan deskripsi..."
-                className="w-full p-3 text-xs md:text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
+                className="w-full p-2.5 text-xs md:text-sm rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100"
               />
 
               <div className="flex items-center justify-end">

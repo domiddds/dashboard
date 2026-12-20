@@ -3,6 +3,126 @@ export interface CustomHoliday {
   name: string;
 }
 
+export interface DailyMessageSlot {
+  key: string;
+  label: string;
+  defaultMessage: string;
+  highlightToken?: 'sejam' | '2 jam' | 'menit';
+  hasCountdown?: boolean;
+}
+
+export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
+  {
+    key: 'mon-sat-off',
+    label: 'Senin – Sabtu | 17.30 – 07.50 WIB',
+    defaultMessage: 'Di luar jam kerja.',
+  },
+  {
+    key: 'mon-sat-prep',
+    label: 'Senin – Sabtu | 07.50 – 08.00 WIB',
+    defaultMessage: 'Persiapan kerja. Cek pesan WhatsApp dan file di Synology!',
+  },
+  {
+    key: 'mon-sat-0800',
+    label: 'Senin – Sabtu | 08.00 – 09.00 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja belum sejam!',
+    highlightToken: 'sejam',
+  },
+  {
+    key: 'mon-sat-0900',
+    label: 'Senin – Sabtu | 09.00 – 10.00 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru sejam!',
+    highlightToken: 'sejam',
+  },
+  {
+    key: 'mon-sat-1000',
+    label: 'Senin – Kamis, Sabtu | 10.00 – 10.30 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru 2 jam! Ngantuk ngopi!',
+    highlightToken: '2 jam',
+  },
+  {
+    key: 'mon-sat-1030',
+    label: 'Senin – Kamis, Sabtu | 10.30 – 12.00 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. Sisa {menit} menit menuju jam makan siang!',
+    highlightToken: 'menit',
+    hasCountdown: true,
+  },
+  {
+    key: 'mon-sat-1200',
+    label: 'Senin – Kamis, Sabtu | 12.00 – 12.45 WIB',
+    defaultMessage: 'Istirahat dulu. Sekarang jam makan siang!',
+  },
+  {
+    key: 'fri-1000',
+    label: 'Jumat | 10.00 – 11.30 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. Sisa {menit} menit menuju jam makan siang!',
+    highlightToken: 'menit',
+    hasCountdown: true,
+  },
+  {
+    key: 'fri-1130',
+    label: 'Jumat | 11.30 – 12.45 WIB',
+    defaultMessage: 'Istirahat dulu. Sekarang jam makan siang!',
+  },
+  {
+    key: 'mon-sat-1245',
+    label: 'Senin – Sabtu | 12.45 – 13.00 WIB',
+    defaultMessage: 'Jam istirahat sisa {menit} menit.',
+    highlightToken: 'menit',
+    hasCountdown: true,
+  },
+  {
+    key: 'mon-fri-1300',
+    label: 'Senin – Jumat | 13.00 – 14.00 WIB',
+    defaultMessage: 'Yok, semangat, yok! Baru juga istirahat!',
+  },
+  {
+    key: 'sat-1300',
+    label: 'Sabtu | 13.00 – 13.30 WIB',
+    defaultMessage: 'Yok, semangat, yok! Baru juga istirahat! {menit} menit lagi pulang',
+    highlightToken: 'menit',
+    hasCountdown: true,
+  },
+  {
+    key: 'sat-1330',
+    label: 'Sabtu | 13.30 – 14.00 WIB',
+    defaultMessage: 'Cek synology dan update sebelum pulang!',
+  },
+  {
+    key: 'mon-fri-1400',
+    label: 'Senin – Jumat | 14.00 – 15.00 WIB',
+    defaultMessage: 'Yok, semangat, yok! Belum ada sejam habis makan!',
+    highlightToken: 'sejam',
+  },
+  {
+    key: 'mon-fri-1500',
+    label: 'Senin – Jumat | 15.00 – 15.30 WIB',
+    defaultMessage: 'Yok, semangat, yok! Baru juga kerja sejam habis makan!',
+    highlightToken: 'sejam',
+  },
+  {
+    key: 'mon-fri-1530',
+    label: 'Senin – Jumat | 15.30 – 17.00 WIB',
+    defaultMessage: 'Yok, yok, Semangat, yok. {menit} menit lagi pulang!',
+    highlightToken: 'menit',
+    hasCountdown: true,
+  },
+  {
+    key: 'mon-fri-1700',
+    label: 'Senin – Jumat | 17.00 – 17.30 WIB',
+    defaultMessage: 'Cek synology dan update sebelum pulang!',
+  },
+  {
+    key: 'sunday',
+    label: 'Minggu',
+    defaultMessage: 'Hari ini libur. Selamat hari Minggu.',
+  },
+];
+
+const SLOT_BY_KEY: Record<string, DailyMessageSlot> = Object.fromEntries(
+  DAILY_MESSAGE_SLOTS.map((slot) => [slot.key, slot])
+);
+
 // Indonesian National Holidays (Hari Libur Nasional)
 const FIXED_NATIONAL_HOLIDAYS: Record<string, string> = {
   '2026-01-01': 'Tahun Baru Masehi',
@@ -113,11 +233,6 @@ export function formatCurrentWibTimestamp(now: Date = new Date()): string {
   return `${wib.day}/${wib.month}/${wib.year} ${hh}:${mm} WIB`;
 }
 
-function formatHolidayEventName(rawName: string): string {
-  const trimmed = rawName.trim();
-  return trimmed.replace(/^hari\s+/i, '');
-}
-
 export function isIndonesianHoliday(
   dateKey: string,
   customHolidays: CustomHoliday[] = []
@@ -135,104 +250,166 @@ export interface RunningTextSegment {
   highlight?: boolean;
 }
 
+function buildSegmentsWithHighlight(
+  template: string,
+  highlightPhrase?: string
+): RunningTextSegment[] {
+  if (!highlightPhrase) {
+    return [{ text: template }];
+  }
+  const lowerTemplate = template.toLowerCase();
+  const lowerPhrase = highlightPhrase.toLowerCase();
+  const idx = lowerTemplate.indexOf(lowerPhrase);
+  if (idx === -1) {
+    return [{ text: template }];
+  }
+
+  const before = template.slice(0, idx);
+  const match = template.slice(idx, idx + highlightPhrase.length);
+  const after = template.slice(idx + highlightPhrase.length);
+  const segments: RunningTextSegment[] = [];
+  if (before) segments.push({ text: before });
+  segments.push({ text: match, highlight: true });
+  if (after) segments.push({ text: after });
+  return segments;
+}
+
+function resolveSlotSegments(
+  slotKey: string,
+  dailyMessages?: Record<string, string>,
+  minsLeft?: number
+): RunningTextSegment[] {
+  const slot = SLOT_BY_KEY[slotKey];
+  const rawCustom = dailyMessages?.[slotKey]?.trim();
+  const template = rawCustom || slot?.defaultMessage || '';
+
+  if (slot?.hasCountdown && typeof minsLeft === 'number') {
+    const safeMins = Math.max(0, minsLeft);
+    const rendered = template.replace(/\{menit\}/gi, String(safeMins));
+    return buildSegmentsWithHighlight(rendered, `${safeMins} menit`);
+  }
+
+  if (slot?.highlightToken === 'sejam') {
+    return buildSegmentsWithHighlight(template, 'sejam');
+  }
+  if (slot?.highlightToken === '2 jam') {
+    return buildSegmentsWithHighlight(template, '2 jam');
+  }
+
+  return [{ text: template }];
+}
+
 export function getScheduledRunningTextSegments(
   now: Date = new Date(),
-  customHolidays: CustomHoliday[] = []
+  customHolidays: CustomHoliday[] = [],
+  dailyMessages?: Record<string, string>
 ): RunningTextSegment[] {
   const wib = getWibTimeParts(now);
 
-  // 6) Sunday or National Red Day (holiday)
+  // Listed custom holiday / national holiday takes priority
   const customMatch = customHolidays.find((h) => h.date === wib.dateKey);
   const nationalMatch =
-    customMatch?.name ||
+    customMatch?.name?.trim() ||
     FIXED_NATIONAL_HOLIDAYS[wib.dateKey] ||
     RECURRING_MONTH_DAY_HOLIDAYS[wib.monthDayKey];
 
   if (nationalMatch) {
-    const eventName = formatHolidayEventName(nationalMatch);
-    return [{ text: `Hari ini libur. Silakan beristirahat. Selamat Hari ${eventName}.` }];
-  }
-
-  if (wib.weekday === 0) {
-    return [{ text: 'Hari ini libur. Silakan beristirahat. Selamat Hari Minggu.' }];
-  }
-
-  const isFriday = wib.weekday === 5;
-  const t = wib.totalMinutes;
-
-  // Lunch break start in minutes: 11:30 for Jumat (690), 12:00 for Mon-Thu & Sat (720)
-  const lunchStart = isFriday ? 11 * 60 + 30 : 12 * 60;
-  const lunchEnd = 13 * 60; // 13:00
-
-  // 1) Mon, Tue, Wed, Thu, Sat before 12:00 WIB
-  // 2) Fri before 11:30 WIB
-  if (t < lunchStart) {
-    const minsLeft = lunchStart - t;
-
-    if (minsLeft <= 90) {
-      return [
-        { text: 'Semangat, sekarang sudah ' },
-        { text: `${minsLeft} menit`, highlight: true },
-        { text: ' menuju jam makan siang! Cek lagi kerjaanmu!' },
-      ];
-    }
-
-    if (minsLeft <= 120) {
-      const h = Math.floor(minsLeft / 60);
-      const m = minsLeft % 60;
-      return [
-        { text: 'Semangat! Masih ada ' },
-        { text: `${h} jam ${m} menit`, highlight: true },
-        { text: ' menuju jam makan siang! Tidak usah terburu-buru!' },
-      ];
-    }
-
-    if (isFriday ? minsLeft <= 150 : minsLeft <= 180) {
-      return [{ text: 'Wah, baru kerja sejam lebih jangan ngantuk dulu!' }];
-    }
-
-    return [{ text: 'Yok! Jangan ngantuk! Masih jam 8 pagi!' }];
-  }
-
-  // 3) & 4) Lunch break: 12:00–13:00 (Mon-Thu, Sat) or 11:30–13:00 (Jumat)
-  if (t >= lunchStart && t < lunchEnd) {
-    return [{ text: 'JAM MAKAN SIANG. Istirahat dulu!' }];
-  }
-
-  // 5) Afternoon schedule (Mon-Sat):
-  // 13:00 to 14:00
-  if (t >= 13 * 60 && t < 14 * 60) {
-    return [{ text: 'Yok, semangat! Baru pun makan!' }];
-  }
-
-  // 14:00 to 15:30
-  if (t >= 14 * 60 && t < 15 * 60 + 30) {
-    return [{ text: 'Yok, yok, baru sejaman habis makan siang! Ngopi kalau ngantuk!' }];
-  }
-
-  // 15:30 to 17:00
-  if (t >= 15 * 60 + 30 && t < 17 * 60) {
-    const minsToHome = 17 * 60 - t;
+    const trimmed = nationalMatch.trim();
+    const hasHariPrefix = /^hari\s+/i.test(trimmed);
     return [
-      { text: 'Semangat! ' },
-      { text: `${minsToHome} menit`, highlight: true },
-      { text: ' lagi pulang! Cek lagi kerjaannya. Upload ke Synology!' },
+      { text: hasHariPrefix ? 'Hari ini libur. Selamat ' : 'Hari ini libur. Selamat Hari ' },
+      { text: trimmed, highlight: true },
+      { text: '.' },
     ];
   }
 
-  // After 17:00 WIB
-  return [
-    {
-      text: 'Jam kerja hari ini sudah selesai. Jangan lupa cek kerjaan dan upload ke Synology sebelum pulang!',
-    },
-  ];
+  // Sunday
+  if (wib.weekday === 0) {
+    return resolveSlotSegments('sunday', dailyMessages);
+  }
+
+  const t = wib.totalMinutes;
+  const isFriday = wib.weekday === 5;
+  const isSaturday = wib.weekday === 6;
+
+  // Outside working hours: 17:30 - 07:50 (Mon-Sat)
+  if (t >= 17 * 60 + 30 || t < 7 * 60 + 50) {
+    return resolveSlotSegments('mon-sat-off', dailyMessages);
+  }
+
+  // 07:50 - 08:00 (Mon-Sat)
+  if (t < 8 * 60) {
+    return resolveSlotSegments('mon-sat-prep', dailyMessages);
+  }
+
+  // 08:00 - 09:00 (Mon-Sat)
+  if (t < 9 * 60) {
+    return resolveSlotSegments('mon-sat-0800', dailyMessages);
+  }
+
+  // 09:00 - 10:00 (Mon-Sat)
+  if (t < 10 * 60) {
+    return resolveSlotSegments('mon-sat-0900', dailyMessages);
+  }
+
+  // Morning 10:00 - 12:45
+  if (isFriday) {
+    if (t < 11 * 60 + 30) {
+      return resolveSlotSegments('fri-1000', dailyMessages, 11 * 60 + 30 - t);
+    }
+    if (t < 12 * 60 + 45) {
+      return resolveSlotSegments('fri-1130', dailyMessages);
+    }
+  } else {
+    if (t < 10 * 60 + 30) {
+      return resolveSlotSegments('mon-sat-1000', dailyMessages);
+    }
+    if (t < 12 * 60) {
+      return resolveSlotSegments('mon-sat-1030', dailyMessages, 12 * 60 - t);
+    }
+    if (t < 12 * 60 + 45) {
+      return resolveSlotSegments('mon-sat-1200', dailyMessages);
+    }
+  }
+
+  // 12:45 - 13:00 (Mon-Sat)
+  if (t < 13 * 60) {
+    return resolveSlotSegments('mon-sat-1245', dailyMessages, 13 * 60 - t);
+  }
+
+  // Saturday afternoon
+  if (isSaturday) {
+    if (t < 13 * 60 + 30) {
+      return resolveSlotSegments('sat-1300', dailyMessages, 13 * 60 + 30 - t);
+    }
+    if (t < 14 * 60) {
+      return resolveSlotSegments('sat-1330', dailyMessages);
+    }
+    return resolveSlotSegments('mon-sat-off', dailyMessages);
+  }
+
+  // Mon - Fri afternoon
+  if (t < 14 * 60) {
+    return resolveSlotSegments('mon-fri-1300', dailyMessages);
+  }
+  if (t < 15 * 60) {
+    return resolveSlotSegments('mon-fri-1400', dailyMessages);
+  }
+  if (t < 15 * 60 + 30) {
+    return resolveSlotSegments('mon-fri-1500', dailyMessages);
+  }
+  if (t < 17 * 60) {
+    return resolveSlotSegments('mon-fri-1530', dailyMessages, 17 * 60 - t);
+  }
+  return resolveSlotSegments('mon-fri-1700', dailyMessages);
 }
 
 export function getScheduledRunningText(
   now: Date = new Date(),
-  customHolidays: CustomHoliday[] = []
+  customHolidays: CustomHoliday[] = [],
+  dailyMessages?: Record<string, string>
 ): string {
-  return getScheduledRunningTextSegments(now, customHolidays)
+  return getScheduledRunningTextSegments(now, customHolidays, dailyMessages)
     .map((segment) => segment.text)
     .join('');
 }

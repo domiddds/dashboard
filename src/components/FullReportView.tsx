@@ -33,20 +33,26 @@ import {
   parseSurveyDateToUtcMs,
 } from '../utils/workflowStatus';
 import { getWibTimeParts } from '../utils/runningTextSchedule';
+import { isSupabaseConfigured } from '../utils/supabaseClient';
+import { supabaseSendPasswordReset } from '../utils/supabaseService';
 import { ReportGraphicsView } from './ReportGraphicsView';
+
+type AdminUpdateResult =
+  | { ok: true; message?: string }
+  | { ok: false; error: string };
 
 interface FullReportViewProps {
   currentAccount: SafeUserAccount;
   allAccounts: SafeUserAccount[];
   onBack: () => void;
   onOpenMenu: () => void;
-  onDeleteAccount: (accountId: string) => void;
+  onDeleteAccount: (accountId: string) => void | Promise<void>;
   onAdminUpdateAccount: (params: {
     accountId: string;
     profile?: Partial<ProfileConfig>;
     newEmail?: string;
     newPassword?: string;
-  }) => { ok: true } | { ok: false; error: string };
+  }) => AdminUpdateResult | Promise<AdminUpdateResult>;
 }
 
 interface ReportProjectRow {
@@ -218,7 +224,7 @@ export function FullReportView({
     setEditFeedback(null);
   };
 
-  const handleAdminSaveUser = (e: React.FormEvent) => {
+  const handleAdminSaveUser = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!viewAccount) return;
     setEditFeedback(null);
@@ -228,15 +234,17 @@ export function FullReportView({
       return;
     }
 
-    const res = onAdminUpdateAccount({
+    const res = await onAdminUpdateAccount({
       accountId: viewAccount.id,
       profile: {
         companyName: editCompanyName.trim(),
         name: editFullName.trim(),
         role: editJobTitle.trim(),
       },
-      newEmail: editEmail.trim().toLowerCase(),
-      ...(editNewPassword.length > 0 ? { newPassword: editNewPassword } : {}),
+      newEmail: isSupabaseConfigured ? undefined : editEmail.trim().toLowerCase(),
+      ...(!isSupabaseConfigured && editNewPassword.length > 0
+        ? { newPassword: editNewPassword }
+        : {}),
     });
 
     if (!res.ok) {
@@ -245,13 +253,17 @@ export function FullReportView({
     }
 
     const updatedPassword =
-      editNewPassword.length > 0 ? editNewPassword : viewAccount.memberPassword;
+      !isSupabaseConfigured && editNewPassword.length > 0
+        ? editNewPassword
+        : viewAccount.memberPassword;
     setEditNewPassword('');
     setViewAccount((prev) =>
       prev
         ? {
             ...prev,
-            email: editEmail.trim().toLowerCase(),
+            email: isSupabaseConfigured
+              ? prev.email
+              : editEmail.trim().toLowerCase(),
             memberPassword: updatedPassword,
             data: {
               ...prev.data,
@@ -267,7 +279,20 @@ export function FullReportView({
     );
     setEditFeedback({
       type: 'success',
-      message: 'Data akun berhasil diperbarui.',
+      message: res.message ?? 'Data akun berhasil diperbarui.',
+    });
+  };
+
+  const handleSendMemberResetEmail = async (email: string) => {
+    setEditFeedback(null);
+    const res = await supabaseSendPasswordReset(email);
+    if (!res.ok) {
+      setEditFeedback({ type: 'error', message: res.error });
+      return;
+    }
+    setEditFeedback({
+      type: 'success',
+      message: `Link reset kata sandi telah dikirim ke ${email}.`,
     });
   };
 
@@ -918,35 +943,55 @@ export function FullReportView({
               </div>
             </div>
 
-            {/* Member Password View (hidden as ****** by default, Eye toggle unrestricted for Admin) */}
-            <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2.5 flex items-center justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                  Kata Sandi
+            {/* Member Password View */}
+            {isSupabaseConfigured ? (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Kata Sandi
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5 leading-snug">
+                    Dilindungi oleh Supabase Auth (terenkripsi).
+                  </div>
                 </div>
-                <div className="font-mono-tabular text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-all">
-                  {revealMemberPassword
-                    ? viewAccount.memberPassword ??
-                      '(Tidak tersedia untuk akun lama — atur ulang di bawah)'
-                    : '******'}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => handleSendMemberResetEmail(viewAccount.email)}
+                  className="h-7 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[10.5px] font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer shrink-0"
+                >
+                  Kirim Reset
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setRevealMemberPassword((v) => !v)}
-                aria-label={
-                  revealMemberPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'
-                }
-                title={revealMemberPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
-                className="h-7 w-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center cursor-pointer shrink-0"
-              >
-                {revealMemberPassword ? (
-                  <EyeOff className="w-3.5 h-3.5" />
-                ) : (
-                  <Eye className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+            ) : (
+              <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    Kata Sandi
+                  </div>
+                  <div className="font-mono-tabular text-xs font-semibold text-slate-900 dark:text-slate-100 mt-0.5 break-all">
+                    {revealMemberPassword
+                      ? viewAccount.memberPassword ??
+                        '(Tidak tersedia untuk akun lama — atur ulang di bawah)'
+                      : '******'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setRevealMemberPassword((v) => !v)}
+                  aria-label={
+                    revealMemberPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'
+                  }
+                  title={revealMemberPassword ? 'Sembunyikan kata sandi' : 'Lihat kata sandi'}
+                  className="h-7 w-7 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  {revealMemberPassword ? (
+                    <EyeOff className="w-3.5 h-3.5" />
+                  ) : (
+                    <Eye className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            )}
 
             {/* Edit Account Form */}
             <form
@@ -1007,38 +1052,41 @@ export function FullReportView({
                 <input
                   type="email"
                   required
+                  disabled={isSupabaseConfigured}
                   value={editEmail}
                   onChange={(e) => setEditEmail(e.target.value)}
-                  className="h-8 w-full px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                  className="h-8 w-full px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 disabled:opacity-60"
                 />
               </div>
 
-              <div>
-                <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
-                  Kata Sandi Baru (Opsional)
-                </label>
-                <div className="relative">
-                  <input
-                    type={showEditPassword ? 'text' : 'password'}
-                    value={editNewPassword}
-                    onChange={(e) => setEditNewPassword(e.target.value)}
-                    placeholder="Kosongkan jika tidak ingin mengubah"
-                    className="h-8 w-full px-2.5 pr-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowEditPassword((v) => !v)}
-                    aria-label="Tampilkan kata sandi baru"
-                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                  >
-                    {showEditPassword ? (
-                      <EyeOff className="w-3.5 h-3.5" />
-                    ) : (
-                      <Eye className="w-3.5 h-3.5" />
-                    )}
-                  </button>
+              {!isSupabaseConfigured && (
+                <div>
+                  <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                    Kata Sandi Baru (Opsional)
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showEditPassword ? 'text' : 'password'}
+                      value={editNewPassword}
+                      onChange={(e) => setEditNewPassword(e.target.value)}
+                      placeholder="Kosongkan jika tidak ingin mengubah"
+                      className="h-8 w-full px-2.5 pr-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowEditPassword((v) => !v)}
+                      aria-label="Tampilkan kata sandi baru"
+                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                    >
+                      {showEditPassword ? (
+                        <EyeOff className="w-3.5 h-3.5" />
+                      ) : (
+                        <Eye className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Member Reminders List below Kata Sandi Baru */}
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">

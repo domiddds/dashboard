@@ -5,10 +5,12 @@ import {
   registerUser,
   type UserAccount,
 } from '../utils/authStore';
+import { isSupabaseConfigured } from '../utils/supabaseClient';
+import { supabaseSignIn, supabaseSignUp } from '../utils/supabaseService';
 
 interface AuthScreenProps {
   companyName: string;
-  onAuthenticated: (account: UserAccount) => void;
+  onAuthenticated: (account?: UserAccount) => void;
   isDark: boolean;
   onToggleDark: () => void;
 }
@@ -26,19 +28,35 @@ export function AuthScreen({
   const [fullName, setFullName] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
+  const [info, setInfo] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const switchMode = (nextMode: 'login' | 'register') => {
     setMode(nextMode);
     setError('');
+    setInfo('');
     setPassword('');
     setConfirmPassword('');
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    setInfo('');
 
     if (mode === 'login') {
+      if (isSupabaseConfigured) {
+        setIsSubmitting(true);
+        const result = await supabaseSignIn(email, password);
+        setIsSubmitting(false);
+        if (!result.ok) {
+          setError(result.error);
+          return;
+        }
+        onAuthenticated();
+        return;
+      }
+
       const result = authenticateUser(email, password);
       if (!result.ok) {
         setError(result.error);
@@ -50,6 +68,31 @@ export function AuthScreen({
 
     if (password !== confirmPassword) {
       setError('Konfirmasi kata sandi tidak cocok.');
+      return;
+    }
+
+    if (isSupabaseConfigured) {
+      setIsSubmitting(true);
+      const result = await supabaseSignUp({
+        email,
+        password,
+        fullName,
+      });
+      setIsSubmitting(false);
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      if (result.needsEmailConfirmation) {
+        setInfo(
+          'Akun berhasil dibuat! Silakan cek kotak masuk email Anda untuk konfirmasi sebelum login.'
+        );
+        setPassword('');
+        setConfirmPassword('');
+        setMode('login');
+        return;
+      }
+      onAuthenticated();
       return;
     }
 
@@ -211,15 +254,29 @@ export function AuthScreen({
               </div>
             )}
 
+            {info && (
+              <div
+                role="status"
+                className="px-2.5 py-2 rounded-md border border-emerald-200 dark:border-emerald-900/60 bg-emerald-50 dark:bg-emerald-950/50 text-[11px] font-medium text-emerald-700 dark:text-emerald-300 leading-snug text-center"
+              >
+                {info}
+              </div>
+            )}
+
             <button
               type="submit"
-              className="w-full h-9 rounded-md text-xs font-semibold transition-opacity hover:opacity-90 cursor-pointer mt-1"
+              disabled={isSubmitting}
+              className="w-full h-9 rounded-md text-xs font-semibold transition-opacity hover:opacity-90 disabled:opacity-60 disabled:cursor-not-allowed cursor-pointer mt-1"
               style={{
                 backgroundColor: 'var(--theme-accent)',
                 color: 'var(--theme-accent-contrast)',
               }}
             >
-              {mode === 'login' ? 'Login' : 'Buat akun'}
+              {isSubmitting
+                ? 'Memproses...'
+                : mode === 'login'
+                ? 'Login'
+                : 'Buat akun'}
             </button>
 
             <div className="pt-1 text-center">

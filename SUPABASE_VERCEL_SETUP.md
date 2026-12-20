@@ -30,5 +30,7 @@ Vercel's Supabase integration automatically adds variables like `SUPABASE_URL` o
 ## 4. Deploy / Redeploy on Vercel
 1. `vercel.json` is already configured for Vite (`npm run build`, output `dist`, SPA rewrites).
 2. Trigger a **Redeploy** in Vercel after saving the environment variables.
+3. Also set your deployed Vercel URL in **Supabase Dashboard → Authentication → URL Configuration → Site URL** so email confirmation and password reset links redirect back to your app.
 
-> **Current behavior:** Until the auth & data layer is switched over to call Supabase Auth/queries, the app continues to store session data safely in browser `localStorage` so it works seamlessly with zero errors before your Supabase tables and environment variables are active.
+> **Current behavior:** As soon as `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` are set, the app automatically switches to **live Supabase Auth & PostgreSQL storage** (and falls back cleanly to browser `localStorage` when running locally without those env vars).
+

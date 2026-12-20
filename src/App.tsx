@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppSidebar, type ActivePageView } from './components/AppSidebar';
 import { AuthScreen } from './components/AuthScreen';
 import { BottomToolbar } from './components/BottomToolbar';
@@ -11,6 +11,8 @@ import { ReminderAlarmModal } from './components/ReminderAlarmModal';
 import { RemindersPage } from './components/RemindersPage';
 import { RunningTextBar } from './components/RunningTextBar';
 import {
+  DEFAULT_RESERVED_DATA,
+  SYNOLOGY_DRIVE_URL,
   THEME_COLOR_PRESETS,
   type DashboardReservedData,
   type ProfileConfig,
@@ -26,9 +28,20 @@ import {
   toSafeAccount,
   updateAccountData,
   updateAccountDetails,
+  type SafeUserAccount,
   type UserAccount,
 } from './utils/authStore';
 import { formatCurrentWibTimestamp, getWibTimeParts } from './utils/runningTextSchedule';
+import { isSupabaseConfigured, supabase } from './utils/supabaseClient';
+import {
+  fetchGlobalWorkspaceSettings,
+  loadSupabaseAccountsForUser,
+  saveSupabaseDashboardData,
+  supabaseDeleteMemberProfile,
+  supabaseSignOut,
+  supabaseUpdateAccountDetails,
+  type GlobalWorkspaceSettings,
+} from './utils/supabaseService';
 import { applyTemplateAccent } from './utils/theme';
 
 const STORAGE_KEYS = {
@@ -74,8 +87,21 @@ function getCurrentWibEpochKey(): number {
 }
 
 export default function App() {
-  const [accounts, setAccounts] = useState<UserAccount[]>(() => loadAccounts());
+  const [accounts, setAccounts] = useState<UserAccount[]>(() =>
+    isSupabaseConfigured ? [] : loadAccounts()
+  );
+  const [remoteAccounts, setRemoteAccounts] = useState<SafeUserAccount[]>([]);
+  const [remoteGlobalSettings, setRemoteGlobalSettings] =
+    useState<GlobalWorkspaceSettings>({
+      companyName: DEFAULT_RESERVED_DATA.profile.companyName,
+      salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
+      synologyUrl: SYNOLOGY_DRIVE_URL,
+    });
+  const [isAuthLoading, setIsAuthLoading] = useState<boolean>(isSupabaseConfigured);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
   const [sessionAccountId, setSessionAccountId] = useState<string | null>(() => {
+    if (isSupabaseConfigured) return null;
     const savedId = loadSessionAccountId();
     if (!savedId) return null;
     const exists = loadAccounts().some((a) => a.id === savedId);
@@ -84,6 +110,11 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActivePageView>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [nowWibKey, setNowWibKey] = useState<number>(() => getCurrentWibEpochKey());
+
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<{ userId: string; data: DashboardReservedData } | null>(
+    null
+  );
 
   const [accentColor, setAccentColor] = useState<string>(() => {
     try {
@@ -105,15 +136,88 @@ export default function App() {
 
   const [customizerTab, setCustomizerTab] = useState<CustomizerTab | null>(null);
 
-  const currentAccount = useMemo(
-    () => accounts.find((a) => a.id === sessionAccountId) ?? null,
-    [accounts, sessionAccountId]
+  const refreshSupabaseSession = useCallback(
+    async (user: {
+      id: string;
+      email?: string | null;
+      user_metadata?: Record<string, unknown>;
+    }) => {
+      setSyncError(null);
+      const res = await loadSupabaseAccountsForUser(user);
+      if (!res.ok) {
+        setSyncError(res.error);
+        setRemoteAccounts([]);
+        setSessionAccountId(null);
+        return;
+      }
+      setRemoteAccounts(res.accounts);
+      setRemoteGlobalSettings(res.globalSettings);
+      setSessionAccountId(user.id);
+    },
+    []
   );
 
-  const safeAccounts = useMemo(() => accounts.map(toSafeAccount), [accounts]);
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+    let isMounted = true;
+
+    const bootstrap = async () => {
+      const settings = await fetchGlobalWorkspaceSettings();
+      if (isMounted) setRemoteGlobalSettings(settings);
+
+      const {
+        data: { session },
+      } = await client.auth.getSession();
+
+      if (session?.user && isMounted) {
+        await refreshSupabaseSession(session.user);
+      }
+      if (isMounted) setIsAuthLoading(false);
+    };
+
+    bootstrap();
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      if (!isMounted) return;
+      if (session?.user) {
+        void refreshSupabaseSession(session.user);
+      } else {
+        setRemoteAccounts([]);
+        setSessionAccountId(null);
+        setSyncError(null);
+      }
+    });
+
+    return () => {
+      isMounted = false;
+      subscription.unsubscribe();
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+    };
+  }, [refreshSupabaseSession]);
+
+  const safeAccounts = useMemo<SafeUserAccount[]>(
+    () => (isSupabaseConfigured ? remoteAccounts : accounts.map(toSafeAccount)),
+    [remoteAccounts, accounts]
+  );
+
+  const currentAccount = useMemo<SafeUserAccount | null>(
+    () => safeAccounts.find((a) => a.id === sessionAccountId) ?? null,
+    [safeAccounts, sessionAccountId]
+  );
 
   // Global company name, sales list, and synology URL always come from Admin
-  const globalSettings = useMemo(() => getGlobalWorkspaceSettings(accounts), [accounts]);
+  const globalSettings = useMemo(
+    () =>
+      isSupabaseConfigured
+        ? remoteGlobalSettings
+        : getGlobalWorkspaceSettings(accounts),
+    [remoteGlobalSettings, accounts]
+  );
 
   useEffect(() => {
     const root = document.documentElement;
@@ -159,10 +263,43 @@ export default function App() {
     return null;
   }, [currentAccount, nowWibKey]);
 
+  const flushSupabaseSave = useCallback(async () => {
+    const pending = pendingSaveRef.current;
+    pendingSaveRef.current = null;
+    if (!pending) return;
+    const res = await saveSupabaseDashboardData(pending.userId, pending.data);
+    if (!res.ok) {
+      setSyncError(`Gagal menyinkronkan data: ${res.error}`);
+    } else {
+      setSyncError(null);
+    }
+  }, []);
+
   const mutateCurrentData = (
     updater: (prev: DashboardReservedData) => DashboardReservedData
   ) => {
     if (!sessionAccountId) return;
+
+    if (isSupabaseConfigured) {
+      setRemoteAccounts((prevAccounts) => {
+        const target = prevAccounts.find((a) => a.id === sessionAccountId);
+        if (!target) return prevAccounts;
+        const nextData = updater(target.data);
+        pendingSaveRef.current = { userId: sessionAccountId, data: nextData };
+        if (saveTimerRef.current !== null) {
+          window.clearTimeout(saveTimerRef.current);
+        }
+        saveTimerRef.current = window.setTimeout(() => {
+          saveTimerRef.current = null;
+          void flushSupabaseSave();
+        }, 350);
+        return prevAccounts.map((acc) =>
+          acc.id === sessionAccountId ? { ...acc, data: nextData } : acc
+        );
+      });
+      return;
+    }
+
     setAccounts((prevAccounts) => {
       const target = prevAccounts.find((a) => a.id === sessionAccountId);
       if (!target) return prevAccounts;
@@ -171,7 +308,14 @@ export default function App() {
     });
   };
 
-  const handleAuthenticated = (account: UserAccount) => {
+  const handleAuthenticated = (account?: UserAccount) => {
+    if (isSupabaseConfigured) {
+      // onAuthStateChange will automatically populate remoteAccounts & sessionAccountId
+      setActiveView('dashboard');
+      setIsSidebarOpen(false);
+      return;
+    }
+    if (!account) return;
     setAccounts(loadAccounts());
     setSessionAccountId(account.id);
     saveSessionAccountId(account.id);
@@ -179,29 +323,68 @@ export default function App() {
     setIsSidebarOpen(false);
   };
 
-  const handleLogout = () => {
+  const handleLogout = async () => {
+    if (isSupabaseConfigured) {
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      await flushSupabaseSave();
+      await supabaseSignOut();
+      setRemoteAccounts([]);
+    }
     setSessionAccountId(null);
     saveSessionAccountId(null);
     setActiveView('dashboard');
     setIsSidebarOpen(false);
     setCustomizerTab(null);
+    setSyncError(null);
   };
 
-  const handleDeleteAccount = (accountId: string) => {
+  const handleDeleteAccount = async (accountId: string) => {
+    if (isSupabaseConfigured) {
+      const res = await supabaseDeleteMemberProfile(accountId);
+      if (!res.ok) {
+        setSyncError(`Gagal menghapus akun: ${res.error}`);
+        return;
+      }
+      setRemoteAccounts((prev) => prev.filter((a) => a.id !== accountId));
+      return;
+    }
     const result = deleteUserAccount(accountId);
     if (result.ok) {
       setAccounts(result.accounts);
     }
   };
 
-  const handleUpdateSelfAccount = (params: {
+  const handleUpdateSelfAccount = async (params: {
     profile?: Partial<ProfileConfig>;
     newEmail?: string;
     newPassword?: string;
-  }): { ok: true } | { ok: false; error: string } => {
+  }): Promise<{ ok: true; message?: string } | { ok: false; error: string }> => {
     if (!currentAccount) {
       return { ok: false, error: 'Sesi tidak ditemukan.' };
     }
+
+    if (isSupabaseConfigured && supabase) {
+      const res = await supabaseUpdateAccountDetails({
+        accountId: currentAccount.id,
+        actorRole: currentAccount.role,
+        isSelf: true,
+        profile: params.profile,
+        newEmail: params.newEmail,
+        newPassword: params.newPassword,
+      });
+      if (!res.ok) return res;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.user) {
+        await refreshSupabaseSession(session.user);
+      }
+      return res;
+    }
+
     const result = updateAccountDetails({
       accountId: currentAccount.id,
       actorRole: currentAccount.role,
@@ -214,15 +397,35 @@ export default function App() {
     return { ok: true };
   };
 
-  const handleAdminUpdateAccount = (params: {
+  const handleAdminUpdateAccount = async (params: {
     accountId: string;
     profile?: Partial<ProfileConfig>;
     newEmail?: string;
     newPassword?: string;
-  }): { ok: true } | { ok: false; error: string } => {
+  }): Promise<{ ok: true; message?: string } | { ok: false; error: string }> => {
     if (!currentAccount || currentAccount.role !== 'admin') {
       return { ok: false, error: 'Aksi ini hanya tersedia untuk Admin.' };
     }
+
+    if (isSupabaseConfigured && supabase) {
+      const res = await supabaseUpdateAccountDetails({
+        accountId: params.accountId,
+        actorRole: 'admin',
+        isSelf: params.accountId === currentAccount.id,
+        profile: params.profile,
+        newEmail: params.newEmail,
+        newPassword: params.newPassword,
+      });
+      if (!res.ok) return res;
+      const {
+        data: { session },
+      } = await supabase.auth.getSession();
+      if (session?.user) {
+        await refreshSupabaseSession(session.user);
+      }
+      return res;
+    }
+
     const result = updateAccountDetails({
       accountId: params.accountId,
       actorRole: 'admin',
@@ -379,14 +582,50 @@ export default function App() {
     }));
   };
 
+  if (isAuthLoading) {
+    return (
+      <div
+        className="h-[100dvh] w-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200"
+        style={{ borderTop: '3px solid var(--theme-accent)' }}
+      >
+        <div className="text-center space-y-2">
+          <div
+            className="w-7 h-7 mx-auto rounded-full border-2 border-slate-200 dark:border-slate-800 animate-spin"
+            style={{ borderTopColor: 'var(--theme-accent)' }}
+          />
+          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+            Menghubungkan ke server...
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (!currentAccount) {
     return (
-      <AuthScreen
-        companyName={globalSettings.companyName}
-        onAuthenticated={handleAuthenticated}
-        isDark={isDark}
-        onToggleDark={() => setIsDark((prev) => !prev)}
-      />
+      <div className="relative">
+        {syncError && (
+          <div
+            role="alert"
+            className="fixed top-3 left-1/2 -translate-x-1/2 z-50 w-[min(92vw,420px)] rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-950/90 px-3 py-2 text-xs text-red-700 dark:text-red-200 shadow-lg flex items-start justify-between gap-2"
+          >
+            <span className="leading-snug">{syncError}</span>
+            <button
+              type="button"
+              onClick={() => void handleLogout()}
+              className="text-[11px] font-semibold underline shrink-0 cursor-pointer"
+            >
+              Keluar
+            </button>
+          </div>
+        )}
+        <AuthScreen
+          companyName={globalSettings.companyName}
+          onAuthenticated={handleAuthenticated}
+          isDark={isDark}
+          onToggleDark={() => setIsDark((prev) => !prev)}
+        />
+      </div>
     );
   }
 
@@ -400,9 +639,24 @@ export default function App() {
 
   return (
     <div className="h-[100dvh] w-screen flex flex-col overflow-hidden bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {syncError && (
+        <div
+          role="alert"
+          className="px-3 py-1.5 bg-red-600 text-white text-[11px] font-medium flex items-center justify-between gap-2 shrink-0"
+        >
+          <span className="truncate">{syncError}</span>
+          <button
+            type="button"
+            onClick={() => setSyncError(null)}
+            className="underline font-semibold shrink-0 cursor-pointer"
+          >
+            Tutup
+          </button>
+        </div>
+      )}
       {activeView === 'report' ? (
         <FullReportView
-          currentAccount={toSafeAccount(currentAccount)}
+          currentAccount={currentAccount}
           allAccounts={safeAccounts}
           onBack={() => setActiveView('dashboard')}
           onOpenMenu={() => setIsSidebarOpen(true)}
@@ -412,7 +666,7 @@ export default function App() {
       ) : activeView === 'account' ? (
         <MyAccountPage
           currentAccount={{
-            ...toSafeAccount(currentAccount),
+            ...currentAccount,
             data: { ...data, profile: effectiveProfile },
           }}
           onBack={() => setActiveView('dashboard')}

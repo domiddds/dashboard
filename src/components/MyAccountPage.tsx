@@ -24,6 +24,15 @@ import {
   COMPANY_NAME_TOO_LONG_WARNING,
   isCompanyNameTooLong,
 } from '../utils/profileFormat';
+import { isSupabaseConfigured } from '../utils/supabaseClient';
+import {
+  supabaseSendPasswordReset,
+  supabaseVerifyPassword,
+} from '../utils/supabaseService';
+
+type AccountUpdateResult =
+  | { ok: true; message?: string }
+  | { ok: false; error: string };
 
 interface MyAccountPageProps {
   currentAccount: SafeUserAccount;
@@ -33,7 +42,7 @@ interface MyAccountPageProps {
     profile?: Partial<ProfileConfig>;
     newEmail?: string;
     newPassword?: string;
-  }) => { ok: true } | { ok: false; error: string };
+  }) => AccountUpdateResult | Promise<AccountUpdateResult>;
 }
 
 export function MyAccountPage({
@@ -135,7 +144,7 @@ export function MyAccountPage({
     reader.readAsDataURL(file);
   };
 
-  const handleSaveProfile = (e: React.FormEvent) => {
+  const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileStatus(null);
 
@@ -144,7 +153,7 @@ export function MyAccountPage({
       return;
     }
 
-    const res = onUpdateAccount({
+    const res = await onUpdateAccount({
       profile: {
         name: profile.name.trim(),
         role: profile.role.trim(),
@@ -166,7 +175,7 @@ export function MyAccountPage({
 
     setProfileStatus({
       type: 'success',
-      message: 'Data profil berhasil disimpan.',
+      message: res.message ?? 'Data profil berhasil disimpan.',
     });
   };
 
@@ -181,7 +190,24 @@ export function MyAccountPage({
     setShowVerifyPopup(true);
   };
 
-  const handleVerifyOldPassword = () => {
+  const handleForgotPasswordAction = async () => {
+    setSecurityStatus(null);
+    if (isSupabaseConfigured) {
+      const res = await supabaseSendPasswordReset(currentAccount.email);
+      if (!res.ok) {
+        setSecurityStatus({ type: 'error', message: res.error });
+        return;
+      }
+      setSecurityStatus({
+        type: 'info',
+        message: `Link reset kata sandi telah dikirim ke ${currentAccount.email}.`,
+      });
+      return;
+    }
+    openVerificationPopup('Verifikasi email untuk mengganti kata sandi.');
+  };
+
+  const handleVerifyOldPassword = async () => {
     setSecurityStatus(null);
     if (!oldPassword) {
       setSecurityStatus({
@@ -191,11 +217,21 @@ export function MyAccountPage({
       return;
     }
 
-    if (verifyAccountPassword(currentAccount.id, oldPassword)) {
+    const isValid = isSupabaseConfigured
+      ? await supabaseVerifyPassword(currentAccount.email, oldPassword)
+      : verifyAccountPassword(currentAccount.id, oldPassword);
+
+    if (isValid) {
       setIsPasswordUnlocked(true);
       setSecurityStatus({
         type: 'success',
         message: 'Kata sandi lama cocok. Silakan masukkan kata sandi baru.',
+      });
+    } else if (isSupabaseConfigured) {
+      setSecurityStatus({
+        type: 'error',
+        message:
+          'Kata sandi lama tidak cocok. Gunakan tombol "Lupa kata sandi?" di bawah untuk menerima link reset via email.',
       });
     } else {
       openVerificationPopup('Kata sandi lama tidak cocok.');
@@ -219,7 +255,7 @@ export function MyAccountPage({
     });
   };
 
-  const handleSaveSecurity = (e: React.FormEvent) => {
+  const handleSaveSecurity = async (e: React.FormEvent) => {
     e.preventDefault();
     setSecurityStatus(null);
 
@@ -248,7 +284,7 @@ export function MyAccountPage({
         setSecurityStatus({
           type: 'error',
           message:
-            'Verifikasi kata sandi lama (atau kode email 6 digit) terlebih dahulu sebelum mengganti kata sandi.',
+            'Verifikasi kata sandi lama terlebih dahulu sebelum mengganti kata sandi.',
         });
         return;
       }
@@ -268,7 +304,7 @@ export function MyAccountPage({
       }
     }
 
-    const res = onUpdateAccount({
+    const res = await onUpdateAccount({
       newEmail: emailChanged ? cleanedEmail : undefined,
       newPassword: passwordChanged ? newPassword : undefined,
     });
@@ -286,7 +322,7 @@ export function MyAccountPage({
     }
     setSecurityStatus({
       type: 'success',
-      message: 'Email dan/atau kata sandi berhasil diperbarui.',
+      message: res.message ?? 'Email dan/atau kata sandi berhasil diperbarui.',
     });
   };
 
@@ -583,11 +619,13 @@ export function MyAccountPage({
                   <div className="flex items-center justify-end">
                     <button
                       type="button"
-                      onClick={() => openVerificationPopup('Verifikasi email untuk mengganti kata sandi.')}
+                      onClick={handleForgotPasswordAction}
                       className="text-[11px] font-medium underline underline-offset-2 cursor-pointer hover:opacity-80"
                       style={{ color: 'var(--theme-accent-text)' }}
                     >
-                      Lupa kata sandi? Kirim kode 6 digit
+                      {isSupabaseConfigured
+                        ? 'Lupa kata sandi? Kirim link reset ke email'
+                        : 'Lupa kata sandi? Kirim kode 6 digit'}
                     </button>
                   </div>
                 </div>

@@ -241,10 +241,11 @@ export function FullReportView({
         name: editFullName.trim(),
         role: editJobTitle.trim(),
       },
-      newEmail: isSupabaseConfigured ? undefined : editEmail.trim().toLowerCase(),
-      ...(!isSupabaseConfigured && editNewPassword.length > 0
-        ? { newPassword: editNewPassword }
-        : {}),
+      newEmail:
+        editEmail.trim().toLowerCase() !== viewAccount.email
+          ? editEmail.trim().toLowerCase()
+          : undefined,
+      ...(editNewPassword.length > 0 ? { newPassword: editNewPassword } : {}),
     });
 
     if (!res.ok) {
@@ -261,9 +262,7 @@ export function FullReportView({
       prev
         ? {
             ...prev,
-            email: isSupabaseConfigured
-              ? prev.email
-              : editEmail.trim().toLowerCase(),
+            email: editEmail.trim().toLowerCase(),
             memberPassword: updatedPassword,
             data: {
               ...prev.data,
@@ -1052,41 +1051,38 @@ export function FullReportView({
                 <input
                   type="email"
                   required
-                  disabled={isSupabaseConfigured}
                   value={editEmail}
                   onChange={(e) => setEditEmail(e.target.value)}
-                  className="h-8 w-full px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100 disabled:opacity-60"
+                  className="h-8 w-full px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                 />
               </div>
 
-              {!isSupabaseConfigured && (
-                <div>
-                  <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
-                    Kata Sandi Baru (Opsional)
-                  </label>
-                  <div className="relative">
-                    <input
-                      type={showEditPassword ? 'text' : 'password'}
-                      value={editNewPassword}
-                      onChange={(e) => setEditNewPassword(e.target.value)}
-                      placeholder="Kosongkan jika tidak ingin mengubah"
-                      className="h-8 w-full px-2.5 pr-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowEditPassword((v) => !v)}
-                      aria-label="Tampilkan kata sandi baru"
-                      className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
-                    >
-                      {showEditPassword ? (
-                        <EyeOff className="w-3.5 h-3.5" />
-                      ) : (
-                        <Eye className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
+              <div>
+                <label className="block text-[10.5px] font-semibold text-slate-600 dark:text-slate-300 mb-0.5">
+                  Kata Sandi Baru (Opsional)
+                </label>
+                <div className="relative">
+                  <input
+                    type={showEditPassword ? 'text' : 'password'}
+                    value={editNewPassword}
+                    onChange={(e) => setEditNewPassword(e.target.value)}
+                    placeholder="Kosongkan jika tidak ingin mengubah"
+                    className="h-8 w-full px-2.5 pr-8 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowEditPassword((v) => !v)}
+                    aria-label="Tampilkan kata sandi baru"
+                    className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 cursor-pointer"
+                  >
+                    {showEditPassword ? (
+                      <EyeOff className="w-3.5 h-3.5" />
+                    ) : (
+                      <Eye className="w-3.5 h-3.5" />
+                    )}
+                  </button>
                 </div>
-              )}
+              </div>
 
               {/* Member Reminders List below Kata Sandi Baru */}
               <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">

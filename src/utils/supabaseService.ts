@@ -398,7 +398,58 @@ export async function supabaseUpdateAccountDetails(params: {
     }
   }
 
-  // 2. Update user_profiles metadata
+  // 2. Credential + profile updates for another user via @supabase/server API
+  if (!params.isSelf && params.actorRole === 'admin') {
+    const {
+      data: { session },
+    } = await supabase.auth.getSession();
+
+    const accessToken = session?.access_token;
+    if (accessToken && (params.newEmail || params.newPassword)) {
+      try {
+        const resp = await fetch('/api/admin/update-user', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({
+            userId: params.accountId,
+            fullName: params.profile?.name,
+            jobTitle: params.profile?.role,
+            email: params.newEmail,
+            password: params.newPassword,
+          }),
+        });
+        if (resp.ok) {
+          const payload = (await resp.json().catch(() => null)) as {
+            message?: string;
+          } | null;
+          return {
+            ok: true,
+            message:
+              payload?.message ??
+              'Data akun berhasil diperbarui di Supabase Auth & database.',
+          };
+        }
+        const errPayload = (await resp.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        if (resp.status !== 404) {
+          return {
+            ok: false,
+            error:
+              errPayload?.error ||
+              'Gagal memperbarui kredensial melalui server API.',
+          };
+        }
+      } catch {
+        // Fall through to profile-only update if /api/* is unavailable locally
+      }
+    }
+  }
+
+  // 3. Update user_profiles metadata
   if (params.profile) {
     const profilePayload: Record<string, unknown> = {
       updated_at: new Date().toISOString(),
@@ -418,7 +469,7 @@ export async function supabaseUpdateAccountDetails(params: {
     }
   }
 
-  // 3. Credential updates
+  // 4. Self credential updates
   if (params.isSelf) {
     if (params.newEmail) {
       const { error } = await supabase.auth.updateUser({
@@ -439,7 +490,7 @@ export async function supabaseUpdateAccountDetails(params: {
     }
   } else if (params.newPassword || params.newEmail) {
     messages.push(
-      'Profil berhasil diperbarui. Untuk keamanan Supabase Auth, perubahan email/kata sandi anggota dilakukan melalui reset email oleh anggota terkait.'
+      'Profil diperbarui. Endpoint /api/admin/update-user belum aktif di environment ini untuk mengubah email/kata sandi.'
     );
   }
 
@@ -453,6 +504,40 @@ export async function supabaseDeleteMemberProfile(
   accountId: string
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!supabase) return { ok: false, error: 'Supabase belum dikonfigurasi.' };
+
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const accessToken = session?.access_token;
+  if (accessToken) {
+    try {
+      const resp = await fetch('/api/admin/delete-user', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ userId: accountId }),
+      });
+      if (resp.ok) {
+        return { ok: true };
+      }
+      if (resp.status !== 404) {
+        const errPayload = (await resp.json().catch(() => null)) as {
+          error?: string;
+        } | null;
+        return {
+          ok: false,
+          error:
+            errPayload?.error ||
+            'Gagal menghapus akun melalui server API.',
+        };
+      }
+    } catch {
+      // Fall through to profile-row deletion if /api/* is unavailable locally
+    }
+  }
 
   const { error } = await supabase
     .from('user_profiles')

@@ -322,6 +322,7 @@ export async function supabaseSignUp(params: {
     email,
     password: params.password,
     options: {
+      emailRedirectTo: window.location.origin,
       data: {
         full_name: fullName || email.split('@')[0] || 'Pengguna',
       },

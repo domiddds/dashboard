@@ -1745,7 +1745,7 @@ export function ProjectWorkspace({
 
             <div className="p-5 space-y-4">
               <p className="text-xs md:text-sm text-slate-700 dark:text-slate-200 text-center">
-                Yakin, mau menghapus ini, {profileFirstName}?
+                Yakin mau menghapus ini, {profileFirstName}?
               </p>
 
               <div className="flex items-center justify-center gap-2">

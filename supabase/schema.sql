@@ -161,3 +161,29 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_auth_user();
+
+-- Ensure API roles can access the public tables (RLS still enforces ownership)
+grant usage on schema public to anon, authenticated;
+grant select on public.workspace_settings to anon, authenticated;
+grant select, insert, update, delete on public.user_profiles to authenticated;
+grant select, insert, update, delete on public.account_dashboard_data to authenticated;
+grant all on public.workspace_settings, public.user_profiles, public.account_dashboard_data to service_role;
+
+-- Backfill profiles & dashboard rows for any users created before this schema was run
+insert into public.user_profiles (id, email, role, full_name)
+select
+  u.id,
+  coalesce(u.email, ''),
+  'user',
+  coalesce(u.raw_user_meta_data ->> 'full_name', split_part(coalesce(u.email, ''), '@', 1))
+from auth.users u
+on conflict (id) do nothing;
+
+insert into public.account_dashboard_data (user_id)
+select u.id
+from auth.users u
+on conflict (user_id) do nothing;
+
+-- Reload Supabase Data API (PostgREST) schema cache immediately
+notify pgrst, 'reload schema';
+

@@ -1,0 +1,163 @@
+-- Workflow Studio Dashboard — Supabase PostgreSQL Schema
+-- Run this script once in your Supabase project's SQL Editor.
+
+create extension if not exists "pgcrypto";
+
+-- 1. Global workspace settings (managed by Admin, readable by all incl. login page)
+create table if not exists public.workspace_settings (
+  id text primary key default 'global',
+  company_name text not null default 'Workflow Studio Indonesia',
+  sales_list text not null default '',
+  synology_url text not null default '',
+  updated_at timestamptz not null default now()
+);
+
+insert into public.workspace_settings (id, company_name)
+values ('global', 'Workflow Studio Indonesia')
+on conflict (id) do nothing;
+
+-- 2. User profiles (never store plaintext passwords here — use Supabase Auth for production login)
+create table if not exists public.user_profiles (
+  id uuid primary key references auth.users (id) on delete cascade,
+  email text not null unique,
+  role text not null default 'user' check (role in ('admin', 'user')),
+  full_name text not null default '',
+  job_title text not null default '',
+  avatar_url text not null default '',
+  created_at timestamptz not null default now(),
+  updated_at timestamptz not null default now()
+);
+
+-- 3. Per-account dashboard data (projects, reminders, running text config, holidays)
+create table if not exists public.account_dashboard_data (
+  user_id uuid primary key references public.user_profiles (id) on delete cascade,
+  incoming_projects jsonb not null default '[]'::jsonb,
+  finished_projects jsonb not null default '[]'::jsonb,
+  reminders jsonb not null default '[]'::jsonb,
+  running_texts jsonb not null default '[]'::jsonb,
+  daily_messages jsonb not null default '{}'::jsonb,
+  custom_holidays jsonb not null default '[]'::jsonb,
+  use_auto_running_text boolean not null default true,
+  ongoing jsonb not null default '{}'::jsonb,
+  updated_at timestamptz not null default now()
+);
+
+-- Helper function to check Admin role without recursive RLS lookup
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select exists (
+    select 1
+    from public.user_profiles
+    where id = auth.uid()
+      and role = 'admin'
+  );
+$$;
+
+-- Enable Row Level Security (RLS) on every table
+alter table public.workspace_settings enable row level security;
+alter table public.user_profiles enable row level security;
+alter table public.account_dashboard_data enable row level security;
+
+-- workspace_settings policies
+drop policy if exists "Anyone can read global workspace settings" on public.workspace_settings;
+create policy "Anyone can read global workspace settings"
+  on public.workspace_settings
+  for select
+  using (true);
+
+drop policy if exists "Only admins can update workspace settings" on public.workspace_settings;
+create policy "Only admins can update workspace settings"
+  on public.workspace_settings
+  for all
+  using (public.is_admin())
+  with check (public.is_admin());
+
+-- user_profiles policies
+drop policy if exists "Users read own profile or admin reads all" on public.user_profiles;
+create policy "Users read own profile or admin reads all"
+  on public.user_profiles
+  for select
+  using (auth.uid() = id or public.is_admin());
+
+drop policy if exists "Users insert own profile" on public.user_profiles;
+create policy "Users insert own profile"
+  on public.user_profiles
+  for insert
+  with check (auth.uid() = id and role = 'user');
+
+drop policy if exists "Users update own profile or admin updates all" on public.user_profiles;
+create policy "Users update own profile or admin updates all"
+  on public.user_profiles
+  for update
+  using (auth.uid() = id or public.is_admin())
+  with check (
+    public.is_admin()
+    or (auth.uid() = id and role = 'user')
+  );
+
+drop policy if exists "Only admins can delete non-admin profiles" on public.user_profiles;
+create policy "Only admins can delete non-admin profiles"
+  on public.user_profiles
+  for delete
+  using (public.is_admin() and role <> 'admin');
+
+-- account_dashboard_data policies
+drop policy if exists "Users read own data or admin reads all" on public.account_dashboard_data;
+create policy "Users read own data or admin reads all"
+  on public.account_dashboard_data
+  for select
+  using (auth.uid() = user_id or public.is_admin());
+
+drop policy if exists "Users insert own data" on public.account_dashboard_data;
+create policy "Users insert own data"
+  on public.account_dashboard_data
+  for insert
+  with check (auth.uid() = user_id);
+
+drop policy if exists "Users update own data or admin updates all" on public.account_dashboard_data;
+create policy "Users update own data or admin updates all"
+  on public.account_dashboard_data
+  for update
+  using (auth.uid() = user_id or public.is_admin())
+  with check (auth.uid() = user_id or public.is_admin());
+
+drop policy if exists "Only admins can delete dashboard data" on public.account_dashboard_data;
+create policy "Only admins can delete dashboard data"
+  on public.account_dashboard_data
+  for delete
+  using (public.is_admin());
+
+-- Auto-create profile & dashboard row when a new Supabase Auth user signs up
+create or replace function public.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+begin
+  insert into public.user_profiles (id, email, role, full_name)
+  values (
+    new.id,
+    coalesce(new.email, ''),
+    'user',
+    coalesce(new.raw_user_meta_data ->> 'full_name', split_part(coalesce(new.email, ''), '@', 1))
+  )
+  on conflict (id) do nothing;
+
+  insert into public.account_dashboard_data (user_id)
+  values (new.id)
+  on conflict (user_id) do nothing;
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function public.handle_new_auth_user();

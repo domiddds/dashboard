@@ -264,6 +264,73 @@ create policy "Admins can delete deadline warnings"
 grant select, insert, update, delete on public.deadline_warnings to authenticated;
 grant all on public.deadline_warnings to service_role;
 
+-- 7. Live online presence, 1-minute Admin broadcast running text, and real-time team chat
+alter table public.user_profiles
+  add column if not exists last_seen_at timestamptz;
+
+alter table public.workspace_settings
+  add column if not exists broadcast_message jsonb;
+
+-- Allow authenticated team members to read non-sensitive directory profiles (for chat & online dots)
+drop policy if exists "Authenticated users can read team profiles" on public.user_profiles;
+create policy "Authenticated users can read team profiles"
+  on public.user_profiles
+  for select
+  using (auth.role() = 'authenticated');
+
+create table if not exists public.chat_messages (
+  id uuid primary key default gen_random_uuid(),
+  sender_id uuid not null references public.user_profiles (id) on delete cascade,
+  recipient_id uuid not null references public.user_profiles (id) on delete cascade,
+  body text not null,
+  read_at timestamptz,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists idx_chat_messages_pair_time
+  on public.chat_messages (sender_id, recipient_id, created_at desc);
+
+create index if not exists idx_chat_messages_recipient_unread
+  on public.chat_messages (recipient_id, read_at);
+
+alter table public.chat_messages enable row level security;
+
+drop policy if exists "Participants can read own chat messages" on public.chat_messages;
+create policy "Participants can read own chat messages"
+  on public.chat_messages
+  for select
+  using (auth.uid() = sender_id or auth.uid() = recipient_id);
+
+drop policy if exists "Users can send chat messages as themselves" on public.chat_messages;
+create policy "Users can send chat messages as themselves"
+  on public.chat_messages
+  for insert
+  with check (auth.uid() = sender_id and length(trim(body)) > 0);
+
+drop policy if exists "Recipients can mark messages read" on public.chat_messages;
+create policy "Recipients can mark messages read"
+  on public.chat_messages
+  for update
+  using (auth.uid() = recipient_id)
+  with check (auth.uid() = recipient_id);
+
+drop policy if exists "Sender or admin can delete chat messages" on public.chat_messages;
+create policy "Sender or admin can delete chat messages"
+  on public.chat_messages
+  for delete
+  using (auth.uid() = sender_id or public.is_admin());
+
+grant select, insert, update, delete on public.chat_messages to authenticated;
+grant all on public.chat_messages to service_role;
+
+do $$
+begin
+  alter publication supabase_realtime add table public.chat_messages;
+exception
+  when duplicate_object then null;
+  when undefined_object then null;
+end $$;
+
 -- Reload Supabase Data API (PostgREST) schema cache immediately
 notify pgrst, 'reload schema';
 

@@ -4,7 +4,7 @@ import { SYNOLOGY_DRIVE_URL, type WorkflowStageState } from '../data/reservedDat
 import { formatCurrentWibTimestamp } from '../utils/runningTextSchedule';
 import { getToneTextClass, type DeadlineTone } from '../utils/workflowStatus';
 
-function CheckedTimeBadge({ time }: { time?: string }) {
+function CheckedTimeBadge({ time, byAdmin }: { time?: string; byAdmin?: boolean }) {
   if (!time) return null;
   return (
     <span className="inline-flex items-center gap-1 px-1.5 py-[1px] rounded border border-slate-300/90 dark:border-slate-700 bg-transparent font-mono-tabular text-[10px] font-medium text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0 leading-none">
@@ -13,6 +13,16 @@ function CheckedTimeBadge({ time }: { time?: string }) {
         style={{ color: 'var(--theme-accent)' }}
       />
       <span>{time}</span>
+      {byAdmin && (
+        <span
+          title="Dicek oleh Admin"
+          aria-label="Dicek oleh Admin"
+          className="text-[9px] leading-none"
+          style={{ color: 'var(--theme-accent)' }}
+        >
+          ◆
+        </span>
+      )}
     </span>
   );
 }
@@ -86,6 +96,7 @@ export function WorkflowStageBlock({
       revisiClicked: true,
       synologyUploaded: false,
       synologyCheckedAt: undefined,
+      synologyCheckedByAdmin: undefined,
       revisions: [
         ...stage.revisions,
         {
@@ -105,8 +116,10 @@ export function WorkflowStageBlock({
       descriptionExpanded: nextChecked ? true : stage.descriptionExpanded,
       checked: nextChecked,
       checkedAt: nextChecked ? formatCurrentWibTimestamp() : undefined,
+      checkedByAdmin: nextChecked ? isAdmin : undefined,
       synologyUploaded: nextChecked ? stage.synologyUploaded : false,
       synologyCheckedAt: nextChecked ? stage.synologyCheckedAt : undefined,
+      synologyCheckedByAdmin: nextChecked ? stage.synologyCheckedByAdmin : undefined,
     });
   };
 
@@ -125,6 +138,7 @@ export function WorkflowStageBlock({
         ...rev,
         checked: nextChecked,
         checkedAt: nextChecked ? formatCurrentWibTimestamp() : undefined,
+        checkedByAdmin: nextChecked ? isAdmin : undefined,
       };
     });
     const nextLatest = nextRevisions[nextRevisions.length - 1];
@@ -134,6 +148,7 @@ export function WorkflowStageBlock({
       revisions: nextRevisions,
       synologyUploaded: keepSynology,
       synologyCheckedAt: keepSynology ? stage.synologyCheckedAt : undefined,
+      synologyCheckedByAdmin: keepSynology ? stage.synologyCheckedByAdmin : undefined,
     });
   };
 
@@ -156,6 +171,7 @@ export function WorkflowStageBlock({
       revisions: updated,
       synologyUploaded: false,
       synologyCheckedAt: undefined,
+      synologyCheckedByAdmin: undefined,
     });
   };
 
@@ -172,6 +188,7 @@ export function WorkflowStageBlock({
       revisiClicked: remaining.length > 0 ? stage.revisiClicked : false,
       synologyUploaded: keepSynology,
       synologyCheckedAt: keepSynology ? stage.synologyCheckedAt : undefined,
+      synologyCheckedByAdmin: keepSynology ? stage.synologyCheckedByAdmin : undefined,
     });
   };
 
@@ -216,7 +233,9 @@ export function WorkflowStageBlock({
             <span className="font-display text-[11px] font-bold tracking-wide text-slate-900 dark:text-slate-100 leading-none truncate">
               {stageName}
             </span>
-            {!compactLayout && <CheckedTimeBadge time={stage.checkedAt} />}
+            {!compactLayout && (
+              <CheckedTimeBadge time={stage.checkedAt} byAdmin={stage.checkedByAdmin} />
+            )}
           </div>
 
           <div className="inline-flex items-center gap-2 shrink-0">
@@ -350,7 +369,7 @@ export function WorkflowStageBlock({
         {compactLayout && (stage.checkedAt || deadlineText) && (
           <div className="mt-[2px] lg:mt-[1px] flex items-center justify-between gap-2 lg:grid lg:grid-cols-[200px_1fr] lg:gap-0 leading-none">
             <div className="min-w-0 leading-none">
-              <CheckedTimeBadge time={stage.checkedAt} />
+              <CheckedTimeBadge time={stage.checkedAt} byAdmin={stage.checkedByAdmin} />
             </div>
             <div className="text-right lg:text-left leading-none shrink-0">
               {deadlineText && (
@@ -529,7 +548,10 @@ export function WorkflowStageBlock({
                           {revTitle}
                         </span>
                         {!compactLayout && (
-                          <CheckedTimeBadge time={rev.checked ? rev.checkedAt : undefined} />
+                          <CheckedTimeBadge
+                            time={rev.checked ? rev.checkedAt : undefined}
+                            byAdmin={rev.checked ? rev.checkedByAdmin : undefined}
+                          />
                         )}
                       </div>
 
@@ -616,7 +638,10 @@ export function WorkflowStageBlock({
 
                     {compactLayout && rev.checked && rev.checkedAt && (
                       <div className="-mt-[3px] pl-[26px] leading-none">
-                        <CheckedTimeBadge time={rev.checkedAt} />
+                        <CheckedTimeBadge
+                          time={rev.checkedAt}
+                          byAdmin={rev.checkedByAdmin}
+                        />
                       </div>
                     )}
 
@@ -729,6 +754,7 @@ export function WorkflowStageBlock({
                     {!compactLayout && (
                       <CheckedTimeBadge
                         time={stage.synologyUploaded ? stage.synologyCheckedAt : undefined}
+                        byAdmin={stage.synologyUploaded ? stage.synologyCheckedByAdmin : undefined}
                       />
                     )}
                   </div>
@@ -753,6 +779,7 @@ export function WorkflowStageBlock({
                             ...stage,
                             synologyUploaded: false,
                             synologyCheckedAt: undefined,
+                            synologyCheckedByAdmin: undefined,
                           });
                         } else {
                           setShowSynologyReminder(true);
@@ -795,7 +822,10 @@ export function WorkflowStageBlock({
 
                 {compactLayout && stage.synologyUploaded && stage.synologyCheckedAt && (
                   <div className="mt-[2px] lg:-mt-[3px] leading-none">
-                    <CheckedTimeBadge time={stage.synologyCheckedAt} />
+                    <CheckedTimeBadge
+                      time={stage.synologyCheckedAt}
+                      byAdmin={stage.synologyCheckedByAdmin}
+                    />
                   </div>
                 )}
 
@@ -820,6 +850,7 @@ export function WorkflowStageBlock({
                           ...stage,
                           synologyUploaded: false,
                           synologyCheckedAt: undefined,
+                          synologyCheckedByAdmin: undefined,
                         });
                       } else {
                         setShowSynologyReminder(true);
@@ -957,6 +988,7 @@ export function WorkflowStageBlock({
                       ...stage,
                       synologyUploaded: true,
                       synologyCheckedAt: formatCurrentWibTimestamp(),
+                      synologyCheckedByAdmin: isAdmin,
                     });
                     setShowSynologyReminder(false);
                   }}

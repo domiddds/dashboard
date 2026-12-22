@@ -6,7 +6,6 @@ interface DeadlineWarningModalProps {
   projectTitle: string;
   accentColor: string;
   recipientLabel?: string; // Shown in Admin preview confirmation mode
-  senderName?: string;
   isPreview?: boolean;
   onDismiss: () => void;
 }
@@ -16,7 +15,6 @@ export function DeadlineWarningModal({
   projectTitle,
   accentColor,
   recipientLabel,
-  senderName,
   isPreview = false,
   onDismiss,
 }: DeadlineWarningModalProps) {
@@ -85,10 +83,6 @@ export function DeadlineWarningModal({
             {isPreview && recipientLabel ? (
               <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
                 Peringatan dikirim ke <span className="font-semibold">{recipientLabel}</span>
-              </div>
-            ) : senderName ? (
-              <div className="text-[10.5px] text-slate-500 dark:text-slate-400">
-                Dari: <span className="font-semibold">{senderName}</span>
               </div>
             ) : null}
           </div>

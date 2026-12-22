@@ -2,6 +2,7 @@ import {
   DEFAULT_RESERVED_DATA,
   SYNOLOGY_DRIVE_URL,
   THEME_COLOR_PRESETS,
+  type BroadcastMessage,
   type DashboardReservedData,
   type ProfileConfig,
   type ReminderItem,
@@ -20,6 +21,7 @@ export interface GlobalWorkspaceSettings {
   synologyUrl: string;
   globalReminders: ReminderItem[];
   globalHolidays: CustomHoliday[];
+  broadcastMessage?: BroadcastMessage | null;
 }
 
 interface DbWorkspaceSettingsRow {
@@ -29,6 +31,7 @@ interface DbWorkspaceSettingsRow {
   synology_url: string | null;
   global_reminders?: unknown;
   global_holidays?: unknown;
+  broadcast_message?: unknown;
 }
 
 interface DbUserProfileRow {
@@ -39,6 +42,7 @@ interface DbUserProfileRow {
   job_title: string | null;
   avatar_url: string | null;
   theme_color?: string | null;
+  last_seen_at?: string | null;
   created_at: string;
 }
 
@@ -54,6 +58,27 @@ interface DbDashboardDataRow {
   ongoing: unknown;
 }
 
+function normalizeBroadcastMessage(raw: unknown): BroadcastMessage | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const candidate = raw as Partial<BroadcastMessage>;
+  if (
+    typeof candidate.text === 'string' &&
+    candidate.text.trim() &&
+    typeof candidate.expiresAt === 'string' &&
+    candidate.expiresAt.trim()
+  ) {
+    return {
+      text: candidate.text.trim(),
+      expiresAt: candidate.expiresAt,
+      createdAt:
+        typeof candidate.createdAt === 'string' && candidate.createdAt
+          ? candidate.createdAt
+          : new Date().toISOString(),
+    };
+  }
+  return null;
+}
+
 function getDefaultGlobalSettings(): GlobalWorkspaceSettings {
   return {
     companyName: DEFAULT_RESERVED_DATA.profile.companyName,
@@ -61,6 +86,7 @@ function getDefaultGlobalSettings(): GlobalWorkspaceSettings {
     synologyUrl: SYNOLOGY_DRIVE_URL,
     globalReminders: [],
     globalHolidays: [],
+    broadcastMessage: null,
   };
 }
 
@@ -87,6 +113,7 @@ function mapGlobalSettingsRow(row: DbWorkspaceSettingsRow | null): GlobalWorkspa
     synologyUrl: row.synology_url?.trim() || SYNOLOGY_DRIVE_URL,
     globalReminders: normalizeGlobalReminders(row.global_reminders),
     globalHolidays: normalizeGlobalHolidays(row.global_holidays),
+    broadcastMessage: normalizeBroadcastMessage(row.broadcast_message),
   };
 }
 
@@ -136,6 +163,16 @@ function mapRowToDashboardData(
 
 export async function fetchGlobalWorkspaceSettings(): Promise<GlobalWorkspaceSettings> {
   if (!supabase) return getDefaultGlobalSettings();
+  const full = await supabase
+    .from('workspace_settings')
+    .select('id, company_name, sales_list, synology_url, global_reminders, global_holidays, broadcast_message')
+    .eq('id', 'global')
+    .maybeSingle();
+
+  if (!full.error) {
+    return mapGlobalSettingsRow(full.data as DbWorkspaceSettingsRow | null);
+  }
+
   const extended = await supabase
     .from('workspace_settings')
     .select('id, company_name, sales_list, synology_url, global_reminders, global_holidays')
@@ -171,6 +208,7 @@ export async function updateGlobalWorkspaceSettings(
   if (updates.synologyUrl !== undefined) payload.synology_url = updates.synologyUrl.trim();
   if (updates.globalReminders !== undefined) payload.global_reminders = updates.globalReminders;
   if (updates.globalHolidays !== undefined) payload.global_holidays = updates.globalHolidays;
+  if (updates.broadcastMessage !== undefined) payload.broadcast_message = updates.broadcastMessage;
 
   const { error } = await supabase
     .from('workspace_settings')

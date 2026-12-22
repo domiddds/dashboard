@@ -23,6 +23,7 @@ export interface StageRevisionItem {
   description: string;
   checked: boolean;
   checkedAt?: string;
+  checkedByAdmin?: boolean;
   revisiClicked: boolean;
 }
 
@@ -31,10 +32,12 @@ export interface WorkflowStageState {
   descriptionExpanded: boolean;
   checked: boolean;
   checkedAt?: string;
+  checkedByAdmin?: boolean;
   revisiClicked: boolean;
   revisions: StageRevisionItem[];
   synologyUploaded: boolean;
   synologyCheckedAt?: string;
+  synologyCheckedByAdmin?: boolean;
 }
 
 export function createEmptyWorkflowStage(): WorkflowStageState {
@@ -60,10 +63,17 @@ export interface ProjectItem {
   prosesEstimasi: WorkflowStageState;
   selesaiClicked?: boolean;
   selesaiCheckedAt?: string;
+  selesaiCheckedByAdmin?: boolean;
   completedAt?: string;
   isDeal?: boolean;
   dealAt?: string;
   lastRevisedDateKey?: string; // YYYY-MM-DD (WIB) when latest REVISI button was clicked
+}
+
+export interface BroadcastMessage {
+  text: string;
+  expiresAt: string; // ISO timestamp (1 minute after airing)
+  createdAt: string;
 }
 
 export function formatProjectTitle(project: Pick<ProjectItem, 'clientName' | 'location'>): string {

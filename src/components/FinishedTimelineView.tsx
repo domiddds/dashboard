@@ -10,7 +10,15 @@ interface FinishedTimelineViewProps {
   isDeal: boolean;
 }
 
-function ReadOnlyTimeBadge({ time, isDeal }: { time?: string; isDeal: boolean }) {
+function ReadOnlyTimeBadge({
+  time,
+  isDeal,
+  byAdmin,
+}: {
+  time?: string;
+  isDeal: boolean;
+  byAdmin?: boolean;
+}) {
   if (!time) return null;
   return (
     <span
@@ -25,6 +33,16 @@ function ReadOnlyTimeBadge({ time, isDeal }: { time?: string; isDeal: boolean })
         style={isDeal ? undefined : { color: 'var(--theme-accent-text)' }}
       />
       <span>{time}</span>
+      {byAdmin && (
+        <span
+          title="Dicek oleh Admin"
+          aria-label="Dicek oleh Admin"
+          className="text-[9px] leading-none"
+          style={isDeal ? undefined : { color: 'var(--theme-accent)' }}
+        >
+          ◆
+        </span>
+      )}
     </span>
   );
 }
@@ -57,7 +75,11 @@ function ReadOnlyStageBlock({
           <span className="font-display text-[11px] font-bold tracking-wider uppercase text-slate-800 dark:text-slate-100 leading-tight">
             {label}
           </span>
-          <ReadOnlyTimeBadge time={stage.checkedAt} isDeal={isDeal} />
+          <ReadOnlyTimeBadge
+            time={stage.checkedAt}
+            isDeal={isDeal}
+            byAdmin={stage.checkedByAdmin}
+          />
         </div>
 
         {stage.description && (
@@ -93,6 +115,7 @@ function ReadOnlyStageBlock({
                     <ReadOnlyTimeBadge
                       time={rev.checked ? rev.checkedAt : undefined}
                       isDeal={isDeal}
+                      byAdmin={rev.checked ? rev.checkedByAdmin : undefined}
                     />
                   </div>
                   {rev.description && (
@@ -115,7 +138,11 @@ function ReadOnlyStageBlock({
                   <span className="font-display text-[10.5px] font-bold tracking-wide text-slate-700 dark:text-slate-200 uppercase leading-tight">
                     UNGGAH {label} KE SYNOLOGY!
                   </span>
-                  <ReadOnlyTimeBadge time={stage.synologyCheckedAt} isDeal={isDeal} />
+                  <ReadOnlyTimeBadge
+                    time={stage.synologyCheckedAt}
+                    isDeal={isDeal}
+                    byAdmin={stage.synologyCheckedByAdmin}
+                  />
                 </div>
               </div>
             )}
@@ -188,7 +215,11 @@ export function FinishedTimelineView({ project, isDeal }: FinishedTimelineViewPr
             SELESAI
           </span>
           {completedTime ? (
-            <ReadOnlyTimeBadge time={completedTime} isDeal={isDeal} />
+            <ReadOnlyTimeBadge
+              time={completedTime}
+              isDeal={isDeal}
+              byAdmin={project.selesaiCheckedByAdmin}
+            />
           ) : (
             <span className="text-[10.5px] text-slate-400">-</span>
           )}

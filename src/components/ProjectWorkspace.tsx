@@ -874,10 +874,12 @@ export function ProjectWorkspace({
                                           revisions: updatedPeRevisions,
                                           synologyUploaded: false,
                                           synologyCheckedAt: undefined,
+                                          synologyCheckedByAdmin: undefined,
                                         },
                                         lastRevisedDateKey: nextLastRevisedDateKey,
                                         selesaiClicked: false,
                                         selesaiCheckedAt: undefined,
+                                        selesaiCheckedByAdmin: undefined,
                                       });
                                     } else {
                                       onUpdateIncomingProject(project.id, {
@@ -930,6 +932,9 @@ export function ProjectWorkspace({
                                       selesaiCheckedAt: nextProsesEstimasi.synologyUploaded
                                         ? project.selesaiCheckedAt
                                         : undefined,
+                                      selesaiCheckedByAdmin: nextProsesEstimasi.synologyUploaded
+                                        ? project.selesaiCheckedByAdmin
+                                        : undefined,
                                     });
                                   }}
                                 />
@@ -952,6 +957,16 @@ export function ProjectWorkspace({
                                           style={{ color: 'var(--theme-accent)' }}
                                         />
                                         <span>{project.selesaiCheckedAt}</span>
+                                        {project.selesaiCheckedByAdmin && (
+                                          <span
+                                            title="Dicek oleh Admin"
+                                            aria-label="Dicek oleh Admin"
+                                            className="text-[9px] leading-none"
+                                            style={{ color: 'var(--theme-accent)' }}
+                                          >
+                                            ◆
+                                          </span>
+                                        )}
                                       </span>
                                     )}
 
@@ -964,6 +979,7 @@ export function ProjectWorkspace({
                                           selesaiCheckedAt: nextClicked
                                             ? formatCurrentWibTimestamp()
                                             : undefined,
+                                          selesaiCheckedByAdmin: nextClicked ? isAdmin : undefined,
                                         });
                                       }}
                                       aria-pressed={Boolean(project.selesaiClicked)}

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppSidebar, type ActivePageView } from './components/AppSidebar';
 import { AuthScreen } from './components/AuthScreen';
 import { BottomToolbar } from './components/BottomToolbar';
+import { BroadcastMessageModal } from './components/BroadcastMessageModal';
+import { ChatWidget } from './components/ChatWidget';
 import { CustomizerModal, type CustomizerTab } from './components/CustomizerModal';
 import { DashboardHeader } from './components/DashboardHeader';
 import { DeadlineWarningModal } from './components/DeadlineWarningModal';
@@ -18,6 +20,7 @@ import {
   formatProjectTitle,
   SYNOLOGY_DRIVE_URL,
   THEME_COLOR_PRESETS,
+  type BroadcastMessage,
   type DashboardReservedData,
   type ProfileConfig,
   type ProjectItem,
@@ -36,11 +39,28 @@ import {
   type UserAccount,
 } from './utils/authStore';
 import {
+  isBroadcastActive,
+  loadLocalBroadcast,
+  publishBroadcastMessage,
+  subscribeBroadcastChannel,
+} from './utils/broadcastStore';
+import {
+  fetchAllChatMessagesForUser,
+  fetchChatDirectory,
+  markConversationRead,
+  mergeChatMessagesIdempotent,
+  sendChatMessage,
+  subscribeChatMessages,
+  type ChatMessage,
+  type ChatUserEntry,
+} from './utils/chatStore';
+import {
   acknowledgeDeadlineWarning,
   fetchUnreadWarningsForUser,
   sendDeadlineWarning,
   type DeadlineWarning,
 } from './utils/deadlineWarningStore';
+import { subscribeWorkspacePresence } from './utils/presenceStore';
 import {
   formatCurrentWibTimestamp,
   getWibTimeParts,
@@ -142,6 +162,14 @@ export default function App() {
     recipientLabel: string;
   } | null>(null);
   const [incomingWarning, setIncomingWarning] = useState<DeadlineWarning | null>(null);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<string>>(() => new Set());
+  const [broadcastMessage, setBroadcastMessage] = useState<BroadcastMessage | null>(() =>
+    isSupabaseConfigured ? null : loadLocalBroadcast()
+  );
+  const [isBroadcastModalOpen, setIsBroadcastModalOpen] = useState(false);
+  const [isChatOpen, setIsChatOpen] = useState(false);
+  const [chatUsers, setChatUsers] = useState<ChatUserEntry[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [globalReminderOverrides, setGlobalReminderOverrides] = useState<
     Record<string, { stopped?: boolean; date?: string; time?: string; snoozedCount?: number }>
   >({});
@@ -375,6 +403,74 @@ export default function App() {
     }
   }, [safeAccounts, selectedMemberId]);
 
+  // Real-time presence tracking (online green dots for Admin switcher & team chat)
+  useEffect(() => {
+    if (!currentAccount) {
+      setOnlineUserIds(new Set());
+      return;
+    }
+    return subscribeWorkspacePresence(supabaseMode, currentAccount.id, (ids) => {
+      setOnlineUserIds(ids);
+    });
+  }, [currentAccount?.id, supabaseMode]);
+
+  // Sync active 1-minute broadcast message from global settings + live channel
+  useEffect(() => {
+    if (supabaseMode) {
+      const remote = remoteGlobalSettings.broadcastMessage ?? null;
+      if (isBroadcastActive(remote)) {
+        setBroadcastMessage(remote);
+      } else {
+        setBroadcastMessage((prev) => (isBroadcastActive(prev) ? prev : null));
+      }
+    } else {
+      const local = loadLocalBroadcast();
+      if (local) setBroadcastMessage(local);
+    }
+  }, [supabaseMode, remoteGlobalSettings.broadcastMessage]);
+
+  useEffect(() => {
+    if (!currentAccount) return;
+    return subscribeBroadcastChannel(supabaseMode, (msg) => {
+      setBroadcastMessage(msg);
+    });
+  }, [currentAccount?.id, supabaseMode]);
+
+  // Load chat directory & history and subscribe to real-time messages
+  useEffect(() => {
+    if (!currentAccount) {
+      setChatUsers([]);
+      setChatMessages([]);
+      return;
+    }
+    let cancelled = false;
+    const loadChat = async () => {
+      const [dir, msgs] = await Promise.all([
+        fetchChatDirectory(supabaseMode, currentAccount.id, safeAccounts),
+        fetchAllChatMessagesForUser(supabaseMode, currentAccount.id),
+      ]);
+      if (!cancelled) {
+        setChatUsers(dir);
+        setChatMessages((prev) => mergeChatMessagesIdempotent(prev, msgs));
+      }
+    };
+    void loadChat();
+    const unsub = subscribeChatMessages(supabaseMode, currentAccount.id, (msg) => {
+      setChatMessages((prev) => mergeChatMessagesIdempotent(prev, [msg]));
+    });
+    return () => {
+      cancelled = true;
+      unsub();
+    };
+  }, [currentAccount?.id, supabaseMode, safeAccounts.length]);
+
+  const unreadChatCount = useMemo(() => {
+    if (!currentAccount) return 0;
+    return chatMessages.filter(
+      (m) => m.recipientId === currentAccount.id && !m.readAt
+    ).length;
+  }, [chatMessages, currentAccount]);
+
   const footerMembers = useMemo(
     () =>
       safeAccounts
@@ -383,8 +479,9 @@ export default function App() {
           id: acc.id,
           label: formatMemberShortLabel(acc.data.profile),
           themeColor: acc.data.profile.themeColor?.trim() || THEME_COLOR_PRESETS[0].hex,
+          isOnline: onlineUserIds.has(acc.id),
         })),
-    [safeAccounts]
+    [safeAccounts, onlineUserIds]
   );
 
   const selectedMemberAccount = useMemo(
@@ -666,6 +763,11 @@ export default function App() {
     setSelectedMemberId(null);
     setActiveWarningPreview(null);
     setIncomingWarning(null);
+    setIsBroadcastModalOpen(false);
+    setIsChatOpen(false);
+    setChatUsers([]);
+    setChatMessages([]);
+    setOnlineUserIds(new Set());
     setCustomizerTab(null);
     setSyncError(null);
   };
@@ -1054,6 +1156,50 @@ export default function App() {
     await acknowledgeDeadlineWarning(supabaseMode, id);
   };
 
+  const handlePublishBroadcast = async (
+    text: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!isAdmin) return { ok: false, error: 'Hanya Admin yang dapat menyiarkan pesan.' };
+    const res = await publishBroadcastMessage({ supabaseMode, text });
+    if (!res.ok) return res;
+    setBroadcastMessage(res.message);
+    return { ok: true };
+  };
+
+  const handleSendChatMessage = async (
+    recipientId: string,
+    body: string
+  ): Promise<{ ok: true } | { ok: false; error: string }> => {
+    if (!currentAccount) return { ok: false, error: 'Sesi tidak ditemukan.' };
+    const res = await sendChatMessage({
+      supabaseMode,
+      senderId: currentAccount.id,
+      recipientId,
+      body,
+    });
+    if (!res.ok) return res;
+    setChatMessages((prev) => mergeChatMessagesIdempotent(prev, [res.message]));
+    return { ok: true };
+  };
+
+  const handleMarkChatRead = useCallback(
+    (otherUserId: string) => {
+      if (!currentAccount) return;
+      const readIso = new Date().toISOString();
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.senderId === otherUserId &&
+          m.recipientId === currentAccount.id &&
+          !m.readAt
+            ? { ...m, readAt: readIso }
+            : m
+        )
+      );
+      void markConversationRead(supabaseMode, currentAccount.id, otherUserId);
+    },
+    [currentAccount?.id, supabaseMode]
+  );
+
   if (isAuthLoading) {
     return (
       <div
@@ -1172,6 +1318,9 @@ export default function App() {
             customMessages={data.runningTexts}
             dailyMessages={data.dailyMessages}
             customHolidays={effectiveCustomHolidays}
+            isAdmin={Boolean(isAdmin)}
+            broadcastMessage={broadcastMessage}
+            onOpenBroadcast={isAdmin ? () => setIsBroadcastModalOpen(true) : undefined}
             onEditRunningText={() => setCustomizerTab('marquee')}
           />
 
@@ -1230,6 +1379,8 @@ export default function App() {
             ? () => setIsVerificationModalOpen(true)
             : undefined
         }
+        unreadChatCount={unreadChatCount}
+        onOpenChat={() => setIsChatOpen(true)}
         onLogout={handleLogout}
         accentColor={accentColor}
         onChangeAccentColor={handleChangeAccentColor}
@@ -1241,6 +1392,27 @@ export default function App() {
       {isVerificationModalOpen && currentAccount.role === 'admin' && (
         <MemberVerificationModal
           onClose={() => setIsVerificationModalOpen(false)}
+        />
+      )}
+
+      {/* Admin-only 1-Minute Broadcast Running Text Modal */}
+      {isBroadcastModalOpen && currentAccount.role === 'admin' && (
+        <BroadcastMessageModal
+          onPublish={handlePublishBroadcast}
+          onClose={() => setIsBroadcastModalOpen(false)}
+        />
+      )}
+
+      {/* Real-Time Team Chat (PC bottom-right popup / Mobile & Tablet full-screen page) */}
+      {isChatOpen && (
+        <ChatWidget
+          currentUserId={currentAccount.id}
+          users={chatUsers}
+          messages={chatMessages}
+          onlineUserIds={onlineUserIds}
+          onSendMessage={handleSendChatMessage}
+          onMarkRead={handleMarkChatRead}
+          onClose={() => setIsChatOpen(false)}
         />
       )}
 
@@ -1262,7 +1434,6 @@ export default function App() {
           sectionName={incomingWarning.sectionName}
           projectTitle={incomingWarning.projectTitle}
           accentColor={incomingWarning.accentColor}
-          senderName={incomingWarning.senderName}
           onDismiss={() => void handleAcknowledgeIncomingWarning()}
         />
       )}

@@ -5,6 +5,7 @@ import { BottomToolbar } from './components/BottomToolbar';
 import { CustomizerModal, type CustomizerTab } from './components/CustomizerModal';
 import { DashboardHeader } from './components/DashboardHeader';
 import { FullReportView } from './components/FullReportView';
+import { MemberVerificationModal } from './components/MemberVerificationModal';
 import { MyAccountPage } from './components/MyAccountPage';
 import { ProjectWorkspace } from './components/ProjectWorkspace';
 import { ReminderAlarmModal } from './components/ReminderAlarmModal';
@@ -114,6 +115,7 @@ export default function App() {
   });
   const [activeView, setActiveView] = useState<ActivePageView>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
+  const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
   const [nowWibKey, setNowWibKey] = useState<number>(() => getCurrentWibEpochKey());
 
   const saveTimerRef = useRef<number | null>(null);
@@ -361,6 +363,7 @@ export default function App() {
     saveSessionAccountId(null);
     setActiveView('dashboard');
     setIsSidebarOpen(false);
+    setIsVerificationModalOpen(false);
     setCustomizerTab(null);
     setSyncError(null);
   };
@@ -757,12 +760,24 @@ export default function App() {
         role={currentAccount.role}
         activeView={activeView}
         onNavigate={(view) => setActiveView(view)}
+        onOpenVerification={
+          currentAccount.role === 'admin'
+            ? () => setIsVerificationModalOpen(true)
+            : undefined
+        }
         onLogout={handleLogout}
         accentColor={accentColor}
         onChangeAccentColor={setAccentColor}
         isDark={isDark}
         onToggleDark={() => setIsDark((prev) => !prev)}
       />
+
+      {/* Admin-only Member OTP Verification Pop-up */}
+      {isVerificationModalOpen && currentAccount.role === 'admin' && (
+        <MemberVerificationModal
+          onClose={() => setIsVerificationModalOpen(false)}
+        />
+      )}
 
       {/* Blinking Reminder Alarm Pop-up */}
       {activeAlarmReminder && (

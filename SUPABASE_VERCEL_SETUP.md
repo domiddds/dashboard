@@ -12,11 +12,11 @@ Use the **GitHub** button in AI Studio chat to push/sync this repository to your
      - `public.workspace_settings` (global **Nama Perusahaan**, **Daftar Sales**, **Link Folder Synology**)
      - `public.user_profiles` (profiles & roles, with Row Level Security)
      - `public.account_dashboard_data` (projects, reminders, running texts, holidays, with Row Level Security)
-3. After signing up with your Admin email (`d4stkr@d4s.com`) via Supabase Auth, promote it once in the SQL Editor:
+3. After signing up with your Admin email (`d4swork@gmail.com`) via Supabase Auth, promote it once in the SQL Editor:
    ```sql
    update public.user_profiles
    set role = 'admin'
-   where email = 'd4stkr@d4s.com';
+   where lower(email) = 'd4swork@gmail.com';
    ```
 
 ## 3. Set Vercel Environment Variables

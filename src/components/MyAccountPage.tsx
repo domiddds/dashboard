@@ -16,19 +16,16 @@ import {
 } from 'lucide-react';
 import type { ProfileConfig } from '../data/reservedData';
 import {
-  generateVerificationCode,
   verifyAccountPassword,
   type SafeUserAccount,
 } from '../utils/authStore';
+import { requestMemberOtp, verifyMemberOtp } from '../utils/otpStore';
 import {
   COMPANY_NAME_TOO_LONG_WARNING,
   isCompanyNameTooLong,
 } from '../utils/profileFormat';
 import { isSupabaseConfigured } from '../utils/supabaseClient';
-import {
-  supabaseSendPasswordReset,
-  supabaseVerifyPassword,
-} from '../utils/supabaseService';
+import { supabaseVerifyPassword } from '../utils/supabaseService';
 
 type AccountUpdateResult =
   | { ok: true; message?: string }
@@ -71,9 +68,12 @@ export function MyAccountPage({
   const [showNewPassword, setShowNewPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
-  // Verification code popup (shown when member fails old password verification)
+  // Admin-issued 6-digit OTP popup (1-minute expiry, bypasses Supabase email limits)
   const [showVerifyPopup, setShowVerifyPopup] = useState(false);
-  const [expectedCode, setExpectedCode] = useState<string | null>(null);
+  const [otpExpiresAt, setOtpExpiresAt] = useState<number | null>(null);
+  const [otpNowMs, setOtpNowMs] = useState<number>(() => Date.now());
+  const [isRequestingOtp, setIsRequestingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
   const [codeInput, setCodeInput] = useState('');
   const [popupError, setPopupError] = useState('');
   const [popupInfo, setPopupInfo] = useState('');
@@ -95,6 +95,15 @@ export function MyAccountPage({
   useEffect(() => {
     setIsPasswordUnlocked(isAdmin);
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!showVerifyPopup || !otpExpiresAt) return;
+    setOtpNowMs(Date.now());
+    const id = window.setInterval(() => {
+      setOtpNowMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [showVerifyPopup, otpExpiresAt]);
 
   const companyTooLong = isAdmin && isCompanyNameTooLong(profile.companyName);
 
@@ -179,32 +188,36 @@ export function MyAccountPage({
     });
   };
 
-  const openVerificationPopup = (reasonMessage: string) => {
-    const code = generateVerificationCode();
-    setExpectedCode(code);
+  const requestAdminOtpPopup = async (reasonMessage: string) => {
+    setIsRequestingOtp(true);
+    setPopupError('');
+    const res = await requestMemberOtp({
+      userId: currentAccount.id,
+      memberName: currentAccount.data.profile.name || currentAccount.email,
+    });
+    setIsRequestingOtp(false);
+
+    if (!res.ok) {
+      setSecurityStatus({ type: 'error', message: res.error });
+      if (showVerifyPopup) {
+        setPopupError(res.error);
+      }
+      return;
+    }
+
+    setOtpExpiresAt(res.expiresAt);
+    setOtpNowMs(Date.now());
     setCodeInput('');
     setPopupError('');
     setPopupInfo(
-      `${reasonMessage} Kode verifikasi 6 digit untuk ${currentAccount.email}: ${code} (ditampilkan lokal karena server email belum terhubung).`
+      `${reasonMessage} Permintaan OTP 6 digit telah dikirim ke Admin. Hubungi Admin untuk mendapatkan kode dari menu "Verifikasi Anggota" (berlaku 1 menit).`
     );
     setShowVerifyPopup(true);
   };
 
   const handleForgotPasswordAction = async () => {
     setSecurityStatus(null);
-    if (isSupabaseConfigured) {
-      const res = await supabaseSendPasswordReset(currentAccount.email);
-      if (!res.ok) {
-        setSecurityStatus({ type: 'error', message: res.error });
-        return;
-      }
-      setSecurityStatus({
-        type: 'info',
-        message: `Link reset kata sandi telah dikirim ke ${currentAccount.email}.`,
-      });
-      return;
-    }
-    openVerificationPopup('Verifikasi email untuk mengganti kata sandi.');
+    await requestAdminOtpPopup('Verifikasi ganti kata sandi.');
   };
 
   const handleVerifyOldPassword = async () => {
@@ -227,31 +240,38 @@ export function MyAccountPage({
         type: 'success',
         message: 'Kata sandi lama cocok. Silakan masukkan kata sandi baru.',
       });
-    } else if (isSupabaseConfigured) {
-      setSecurityStatus({
-        type: 'error',
-        message:
-          'Kata sandi lama tidak cocok. Gunakan tombol "Lupa kata sandi?" di bawah untuk menerima link reset via email.',
-      });
     } else {
-      openVerificationPopup('Kata sandi lama tidak cocok.');
+      await requestAdminOtpPopup('Kata sandi lama tidak cocok.');
     }
   };
 
-  const handleConfirmCodePopup = (e: React.FormEvent) => {
+  const handleConfirmCodePopup = async (e: React.FormEvent) => {
     e.preventDefault();
     setPopupError('');
-    if (!expectedCode || codeInput.trim() !== expectedCode) {
-      setPopupError('Kode verifikasi 6 digit tidak sesuai.');
+    if (!otpExpiresAt || Date.now() > otpExpiresAt) {
+      setPopupError('Kode OTP sudah kedaluwarsa (1 menit). Silakan minta kode baru.');
       return;
     }
+
+    setIsVerifyingOtp(true);
+    const res = await verifyMemberOtp({
+      userId: currentAccount.id,
+      code: codeInput,
+    });
+    setIsVerifyingOtp(false);
+
+    if (!res.ok) {
+      setPopupError(res.error);
+      return;
+    }
+
     setIsPasswordUnlocked(true);
     setShowVerifyPopup(false);
-    setExpectedCode(null);
+    setOtpExpiresAt(null);
     setCodeInput('');
     setSecurityStatus({
       type: 'success',
-      message: 'Kode verifikasi benar! Silakan masukkan kata sandi baru Anda.',
+      message: 'Kode OTP benar! Silakan masukkan kata sandi baru Anda.',
     });
   };
 
@@ -619,13 +639,14 @@ export function MyAccountPage({
                   <div className="flex items-center justify-end">
                     <button
                       type="button"
-                      onClick={handleForgotPasswordAction}
-                      className="text-[11px] font-medium underline underline-offset-2 cursor-pointer hover:opacity-80"
+                      disabled={isRequestingOtp}
+                      onClick={() => void handleForgotPasswordAction()}
+                      className="text-[11px] font-medium underline underline-offset-2 cursor-pointer hover:opacity-80 disabled:opacity-50"
                       style={{ color: 'var(--theme-accent-text)' }}
                     >
-                      {isSupabaseConfigured
-                        ? 'Lupa kata sandi? Kirim link reset ke email'
-                        : 'Lupa kata sandi? Kirim kode 6 digit'}
+                      {isRequestingOtp
+                        ? 'Meminta OTP...'
+                        : 'Lupa kata sandi? Minta kode OTP ke Admin'}
                     </button>
                   </div>
                 </div>
@@ -722,82 +743,107 @@ export function MyAccountPage({
         </div>
       </div>
 
-      {/* Email Verification 6-Digit Popup for Anggota */}
-      {showVerifyPopup && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-label="Verifikasi Email 6 Digit"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-        >
-          <form
-            onSubmit={handleConfirmCodePopup}
-            className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-4 space-y-3"
+      {/* Admin-Issued 6-Digit OTP Verification Popup (1-minute expiry) */}
+      {showVerifyPopup && (() => {
+        const remainingMs = otpExpiresAt ? Math.max(0, otpExpiresAt - otpNowMs) : 0;
+        const remainingSecs = Math.ceil(remainingMs / 1000);
+        const isExpired = remainingMs <= 0;
+        const countdownLabel = `00:${String(remainingSecs).padStart(2, '0')}`;
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Verifikasi OTP 6 Digit"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
           >
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <ShieldCheck className="w-4 h-4" style={{ color: 'var(--theme-accent-text)' }} />
-                <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
-                  Verifikasi Email (6 Digit)
-                </h3>
+            <form
+              onSubmit={(e) => void handleConfirmCodePopup(e)}
+              className="w-full max-w-sm rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl p-4 space-y-3"
+              style={{ borderTop: '3px solid var(--theme-accent)' }}
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4" style={{ color: 'var(--theme-accent-text)' }} />
+                  <h3 className="font-display text-sm font-bold text-slate-900 dark:text-slate-100">
+                    Verifikasi OTP (6 Digit)
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowVerifyPopup(false)}
+                  aria-label="Tutup"
+                  className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-500 cursor-pointer"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
               </div>
-              <button
-                type="button"
-                onClick={() => setShowVerifyPopup(false)}
-                aria-label="Tutup"
-                className="h-6 w-6 rounded border border-slate-200 dark:border-slate-700 inline-flex items-center justify-center text-slate-500 cursor-pointer"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            </div>
 
-            <div className="rounded-md border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40 p-2.5 text-[11px] text-blue-700 dark:text-blue-300 leading-snug break-words">
-              {popupInfo}
-            </div>
+              <div className="rounded-md border border-blue-200 dark:border-blue-900/60 bg-blue-50 dark:bg-blue-950/40 p-2.5 text-[11px] text-blue-700 dark:text-blue-300 leading-snug break-words">
+                {popupInfo}
+              </div>
 
-            <input
-              type="text"
-              inputMode="numeric"
-              maxLength={6}
-              value={codeInput}
-              onChange={(e) => {
-                setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
-                if (popupError) setPopupError('');
-              }}
-              placeholder="000000"
-              className="h-10 w-full px-3 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-center font-orbitron text-base tracking-[0.35em] text-slate-900 dark:text-slate-100"
-              autoFocus
-            />
+              <div className="flex items-center justify-center gap-2 text-[11px]">
+                <span className="text-slate-500 dark:text-slate-400">
+                  Sisa waktu OTP:
+                </span>
+                <span
+                  className={`font-orbitron font-bold ${
+                    isExpired || remainingSecs <= 15
+                      ? 'text-red-600 dark:text-red-400'
+                      : 'text-slate-900 dark:text-slate-100'
+                  }`}
+                >
+                  {isExpired ? 'Kedaluwarsa' : countdownLabel}
+                </span>
+              </div>
 
-            {popupError && (
-              <p className="text-[11px] font-medium text-red-600 dark:text-red-400 text-center">
-                {popupError}
-              </p>
-            )}
-
-            <div className="flex items-center justify-between gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => openVerificationPopup('Kode baru telah dibuat.')}
-                className="text-[11px] font-medium underline cursor-pointer"
-                style={{ color: 'var(--theme-accent-text)' }}
-              >
-                Kirim ulang kode
-              </button>
-              <button
-                type="submit"
-                className="h-8 px-4 rounded-md text-xs font-semibold cursor-pointer"
-                style={{
-                  backgroundColor: 'var(--theme-accent)',
-                  color: 'var(--theme-accent-contrast)',
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                disabled={isExpired}
+                value={codeInput}
+                onChange={(e) => {
+                  setCodeInput(e.target.value.replace(/\D/g, '').slice(0, 6));
+                  if (popupError) setPopupError('');
                 }}
-              >
-                Verifikasi
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+                placeholder="000000"
+                className="h-10 w-full px-3 rounded-md border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-center font-orbitron text-base tracking-[0.35em] text-slate-900 dark:text-slate-100 disabled:opacity-50"
+                autoFocus
+              />
+
+              {popupError && (
+                <p className="text-[11px] font-medium text-red-600 dark:text-red-400 text-center">
+                  {popupError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-between gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={isRequestingOtp}
+                  onClick={() => void requestAdminOtpPopup('Kode OTP baru telah dibuat.')}
+                  className="text-[11px] font-medium underline cursor-pointer disabled:opacity-50"
+                  style={{ color: 'var(--theme-accent-text)' }}
+                >
+                  {isRequestingOtp ? 'Meminta...' : 'Minta ulang OTP'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={isExpired || isVerifyingOtp || codeInput.length !== 6}
+                  className="h-8 px-4 rounded-md text-xs font-semibold cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  style={{
+                    backgroundColor: 'var(--theme-accent)',
+                    color: 'var(--theme-accent-contrast)',
+                  }}
+                >
+                  {isVerifyingOtp ? 'Memeriksa...' : 'Verifikasi'}
+                </button>
+              </div>
+            </form>
+          </div>
+        );
+      })()}
     </div>
   );
 }

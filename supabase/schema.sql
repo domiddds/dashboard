@@ -184,6 +184,36 @@ select u.id
 from auth.users u
 on conflict (user_id) do nothing;
 
+-- 4. Short-lived 6-digit OTP requests (generated for Anggota, visible ONLY to Admin for 1 minute)
+create table if not exists public.member_otp_requests (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references public.user_profiles (id) on delete cascade,
+  member_name text not null,
+  code text not null,
+  attempts integer not null default 0,
+  used boolean not null default false,
+  expires_at timestamptz not null,
+  created_at timestamptz not null default now()
+);
+
+alter table public.member_otp_requests enable row level security;
+
+drop policy if exists "Only admins can read OTP requests" on public.member_otp_requests;
+create policy "Only admins can read OTP requests"
+  on public.member_otp_requests
+  for select
+  using (public.is_admin());
+
+drop policy if exists "Only admins can delete OTP requests" on public.member_otp_requests;
+create policy "Only admins can delete OTP requests"
+  on public.member_otp_requests
+  for delete
+  using (public.is_admin());
+
+grant select, delete on public.member_otp_requests to authenticated;
+grant all on public.member_otp_requests to service_role;
+
 -- Reload Supabase Data API (PostgREST) schema cache immediately
 notify pgrst, 'reload schema';
+
 

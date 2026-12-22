@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   LogOut,
   Moon,
+  ShieldCheck,
   Sun,
   User,
   UserCog,
@@ -53,6 +54,7 @@ interface AppSidebarProps {
   role: AccountRole;
   activeView: ActivePageView;
   onNavigate: (view: ActivePageView) => void;
+  onOpenVerification?: () => void;
   onLogout: () => void;
   accentColor: string;
   onChangeAccentColor: (hex: string) => void;
@@ -69,6 +71,7 @@ export function AppSidebar({
   role,
   activeView,
   onNavigate,
+  onOpenVerification,
   onLogout,
   accentColor,
   onChangeAccentColor,
@@ -353,6 +356,24 @@ export function AppSidebar({
                 </button>
               );
             })}
+
+            {/* Admin-only: Verifikasi Anggota OTP box directly below Dashboard */}
+            {role === 'admin' && onOpenVerification && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenVerification();
+                }}
+                className="w-full px-2.5 py-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/60 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-800 dark:text-slate-100 text-xs font-medium flex items-center gap-2 transition-colors cursor-pointer text-left"
+              >
+                <ShieldCheck
+                  className="w-3.5 h-3.5 shrink-0"
+                  style={{ color: 'var(--theme-accent-text)' }}
+                />
+                <span className="leading-tight break-words">Verifikasi Anggota</span>
+              </button>
+            )}
 
             {/* Bottom Group: Pengingat -> Keluar -> Compact side-by-side Color Circle & Dark/Light Switch */}
             <div className="mt-auto pt-2 border-t border-slate-200 dark:border-slate-800 flex flex-col gap-1.5">

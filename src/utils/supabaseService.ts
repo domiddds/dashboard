@@ -473,13 +473,49 @@ export async function supabaseUpdateAccountDetails(params: {
   // 4. Self credential updates
   if (params.isSelf) {
     if (params.newEmail) {
-      const { error } = await supabase.auth.updateUser({
-        email: params.newEmail.trim().toLowerCase(),
-      });
-      if (error) {
-        return { ok: false, error: error.message || 'Gagal memperbarui email.' };
+      const cleanedEmail = params.newEmail.trim().toLowerCase();
+      let updatedViaServer = false;
+
+      if (params.actorRole === 'admin') {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        const accessToken = session?.access_token;
+        if (accessToken) {
+          try {
+            const resp = await fetch('/api/admin/update-user', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${accessToken}`,
+              },
+              body: JSON.stringify({
+                userId: params.accountId,
+                fullName: params.profile?.name,
+                jobTitle: params.profile?.role,
+                email: cleanedEmail,
+              }),
+            });
+            if (resp.ok) {
+              updatedViaServer = true;
+              messages.push('Email berhasil diperbarui langsung.');
+            }
+          } catch {
+            // Fall through to standard Supabase email confirmation flow
+          }
+        }
       }
-      messages.push('Link konfirmasi email baru telah dikirim ke kotak masuk Anda.');
+
+      if (!updatedViaServer) {
+        const { error } = await supabase.auth.updateUser(
+          { email: cleanedEmail },
+          { emailRedirectTo: window.location.origin }
+        );
+        if (error) {
+          return { ok: false, error: error.message || 'Gagal memperbarui email.' };
+        }
+        messages.push('Link konfirmasi email baru telah dikirim ke kotak masuk Anda (cek juga folder Spam).');
+      }
     }
     if (params.newPassword) {
       const { error } = await supabase.auth.updateUser({

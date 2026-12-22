@@ -32,9 +32,10 @@ const AUTH_STORAGE_KEY = 'wf_dashboard_accounts_v1';
 const SESSION_STORAGE_KEY = 'wf_dashboard_session_v1';
 const LEGACY_RESERVED_KEY = 'wf_dashboard_reserved_data_v1';
 
-export const ADMIN_EMAIL = 'd4stkr@d4s.com';
-const ADMIN_SALT = 'wf-admin-v1-9c4f2b8a';
-const ADMIN_SEEDED_HASH = '445c81d945d1e1e95bf027c5e49f112eeecb350539597a8660c5fdc2383c5d88';
+const LEGACY_ADMIN_EMAIL = 'd4stkr@d4s.com';
+export const ADMIN_EMAIL = 'd4swork@gmail.com';
+const ADMIN_SALT = 'wf-admin-v2-f8ebe5b779cb';
+const ADMIN_SEEDED_HASH = 'd1dd640f3c88a737405290b626f36e8e6aa47539ed65fc200b3b5199bef0547f';
 
 /**
  * Pure-JS SHA-256 (returns hex) so password hashing works synchronously in all browser contexts.
@@ -295,13 +296,39 @@ export function loadAccounts(): UserAccount[] {
     accounts = [];
   }
 
-  // Ensure the protected Admin account always exists and keeps admin role
-  const adminIndex = accounts.findIndex((a) => a.email === ADMIN_EMAIL);
-  if (adminIndex === -1) {
+  // Migrate legacy Admin email (d4stkr@d4s.com) to d4swork@gmail.com in place, preserving all data
+  let didChange = false;
+  const legacyAdminIdx = accounts.findIndex((a) => a.email === LEGACY_ADMIN_EMAIL);
+  const newAdminIdx = accounts.findIndex((a) => a.email === ADMIN_EMAIL);
+
+  if (legacyAdminIdx !== -1 && newAdminIdx === -1) {
+    accounts[legacyAdminIdx] = {
+      ...accounts[legacyAdminIdx],
+      email: ADMIN_EMAIL,
+      passwordSalt: ADMIN_SALT,
+      passwordHash: COMPUTED_ADMIN_HASH,
+      role: 'admin',
+    };
+    didChange = true;
+  } else if (legacyAdminIdx !== -1 && newAdminIdx !== -1) {
+    // Both exist: ensure new Admin has full admin control and demote legacy account to anggota
+    if (accounts[legacyAdminIdx].role === 'admin') {
+      accounts[legacyAdminIdx] = { ...accounts[legacyAdminIdx], role: 'user' };
+      didChange = true;
+    }
+    if (accounts[newAdminIdx].role !== 'admin') {
+      accounts[newAdminIdx] = { ...accounts[newAdminIdx], role: 'admin' };
+      didChange = true;
+    }
+  } else if (newAdminIdx === -1) {
     accounts.unshift(createAdminSeed());
-    saveAccounts(accounts);
-  } else if (accounts[adminIndex].role !== 'admin') {
-    accounts[adminIndex] = { ...accounts[adminIndex], role: 'admin' };
+    didChange = true;
+  } else if (accounts[newAdminIdx].role !== 'admin') {
+    accounts[newAdminIdx] = { ...accounts[newAdminIdx], role: 'admin' };
+    didChange = true;
+  }
+
+  if (didChange) {
     saveAccounts(accounts);
   }
 

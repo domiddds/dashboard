@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, CheckCircle2, ChevronDown, Folder, Pencil, X } from 'lucide-react';
+import { Bell, Check, CheckCircle2, ChevronDown, Folder, Pencil, X } from 'lucide-react';
 import { SYNOLOGY_DRIVE_URL, type WorkflowStageState } from '../data/reservedData';
 import { formatCurrentWibTimestamp } from '../utils/runningTextSchedule';
 import { getToneTextClass, type DeadlineTone } from '../utils/workflowStatus';
@@ -27,6 +27,8 @@ interface WorkflowStageBlockProps {
   deadlineTone?: DeadlineTone;
   compactLayout?: boolean;
   synologyUrl?: string;
+  isAdmin?: boolean;
+  onNotifySection?: (sectionName: string) => void;
   onChangeStage: (nextStage: WorkflowStageState) => void;
 }
 
@@ -46,6 +48,8 @@ export function WorkflowStageBlock({
   deadlineTone = 'neutral',
   compactLayout = false,
   synologyUrl,
+  isAdmin = false,
+  onNotifySection,
   onChangeStage,
 }: WorkflowStageBlockProps) {
   const [descModal, setDescModal] = useState<DescriptionModalState | null>(null);
@@ -326,6 +330,18 @@ export function WorkflowStageBlock({
                   }`}
                 />
               </button>
+
+              {isAdmin && onNotifySection && (
+                <button
+                  type="button"
+                  onClick={() => onNotifySection(stageLabelTitle)}
+                  title={`Kirim peringatan deadline ${stageLabelTitle}`}
+                  aria-label={`Kirim peringatan deadline ${stageLabelTitle}`}
+                  className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  <Bell className="w-3 h-3" />
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -444,6 +460,18 @@ export function WorkflowStageBlock({
               }`}
             />
           </button>
+
+          {isAdmin && onNotifySection && (
+            <button
+              type="button"
+              onClick={() => onNotifySection(stageLabelTitle)}
+              title={`Kirim peringatan deadline ${stageLabelTitle}`}
+              aria-label={`Kirim peringatan deadline ${stageLabelTitle}`}
+              className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+            >
+              <Bell className="w-3 h-3" />
+            </button>
+          )}
         </div>
 
         {/* Collapsed Last Progress Summary (below title/timestamp, italic, same color as description) */}
@@ -571,6 +599,18 @@ export function WorkflowStageBlock({
                         >
                           REVISI
                         </button>
+
+                        {isAdmin && onNotifySection && (
+                          <button
+                            type="button"
+                            onClick={() => onNotifySection(`Revisi ${stageLabelTitle} #${revNumber}`)}
+                            title={`Kirim peringatan deadline Revisi ${stageLabelTitle} #${revNumber}`}
+                            aria-label={`Kirim peringatan deadline Revisi ${stageLabelTitle} #${revNumber}`}
+                            className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                          >
+                            <Bell className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -650,6 +690,18 @@ export function WorkflowStageBlock({
                       >
                         REVISI
                       </button>
+
+                      {isAdmin && onNotifySection && (
+                        <button
+                          type="button"
+                          onClick={() => onNotifySection(`Revisi ${stageLabelTitle} #${revNumber}`)}
+                          title={`Kirim peringatan deadline Revisi ${stageLabelTitle} #${revNumber}`}
+                          aria-label={`Kirim peringatan deadline Revisi ${stageLabelTitle} #${revNumber}`}
+                          className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                        >
+                          <Bell className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 </div>
@@ -726,6 +778,18 @@ export function WorkflowStageBlock({
                     >
                       <Check className="w-3 h-3" />
                     </button>
+
+                    {isAdmin && onNotifySection && (
+                      <button
+                        type="button"
+                        onClick={() => onNotifySection(`Unggah ${stageLabelTitle}`)}
+                        title={`Kirim peringatan deadline Unggah ${stageLabelTitle}`}
+                        aria-label={`Kirim peringatan deadline Unggah ${stageLabelTitle}`}
+                        className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        <Bell className="w-3 h-3" />
+                      </button>
+                    )}
                   </div>
                 </div>
 
@@ -781,6 +845,18 @@ export function WorkflowStageBlock({
                   >
                     <Check className="w-3 h-3" />
                   </button>
+
+                  {isAdmin && onNotifySection && (
+                    <button
+                      type="button"
+                      onClick={() => onNotifySection(`Unggah ${stageLabelTitle}`)}
+                      title={`Kirim peringatan deadline Unggah ${stageLabelTitle}`}
+                      aria-label={`Kirim peringatan deadline Unggah ${stageLabelTitle}`}
+                      className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                    >
+                      <Bell className="w-3 h-3" />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>

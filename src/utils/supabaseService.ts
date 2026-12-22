@@ -1,9 +1,12 @@
 import {
   DEFAULT_RESERVED_DATA,
   SYNOLOGY_DRIVE_URL,
+  THEME_COLOR_PRESETS,
   type DashboardReservedData,
   type ProfileConfig,
+  type ReminderItem,
 } from '../data/reservedData';
+import type { CustomHoliday } from './runningTextSchedule';
 import {
   normalizeProject,
   type AccountRole,
@@ -15,6 +18,8 @@ export interface GlobalWorkspaceSettings {
   companyName: string;
   salesList: string;
   synologyUrl: string;
+  globalReminders: ReminderItem[];
+  globalHolidays: CustomHoliday[];
 }
 
 interface DbWorkspaceSettingsRow {
@@ -22,6 +27,8 @@ interface DbWorkspaceSettingsRow {
   company_name: string | null;
   sales_list: string | null;
   synology_url: string | null;
+  global_reminders?: unknown;
+  global_holidays?: unknown;
 }
 
 interface DbUserProfileRow {
@@ -31,6 +38,7 @@ interface DbUserProfileRow {
   full_name: string | null;
   job_title: string | null;
   avatar_url: string | null;
+  theme_color?: string | null;
   created_at: string;
 }
 
@@ -51,7 +59,24 @@ function getDefaultGlobalSettings(): GlobalWorkspaceSettings {
     companyName: DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
     synologyUrl: SYNOLOGY_DRIVE_URL,
+    globalReminders: [],
+    globalHolidays: [],
   };
+}
+
+function normalizeGlobalReminders(raw: unknown): ReminderItem[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is ReminderItem => Boolean(item) && typeof item === 'object' && typeof (item as ReminderItem).id === 'string')
+    .map((r) => ({ ...r, isGlobal: true }));
+}
+
+function normalizeGlobalHolidays(raw: unknown): CustomHoliday[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter((item): item is CustomHoliday => Boolean(item) && typeof item === 'object' && typeof (item as CustomHoliday).date === 'string' && typeof (item as CustomHoliday).name === 'string')
+    .map((h) => ({ date: h.date.trim(), name: h.name.trim() }))
+    .filter((h) => h.date && h.name);
 }
 
 function mapGlobalSettingsRow(row: DbWorkspaceSettingsRow | null): GlobalWorkspaceSettings {
@@ -60,6 +85,8 @@ function mapGlobalSettingsRow(row: DbWorkspaceSettingsRow | null): GlobalWorkspa
     companyName: row.company_name?.trim() || DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: row.sales_list ?? '',
     synologyUrl: row.synology_url?.trim() || SYNOLOGY_DRIVE_URL,
+    globalReminders: normalizeGlobalReminders(row.global_reminders),
+    globalHolidays: normalizeGlobalHolidays(row.global_holidays),
   };
 }
 
@@ -90,6 +117,11 @@ function mapRowToDashboardData(
       avatarUrl: profileRow.avatar_url ?? '',
       synologyUrl: globalSettings.synologyUrl,
       salesList: globalSettings.salesList,
+      themeColor:
+        typeof profileRow.theme_color === 'string' &&
+        /^#[0-9a-fA-F]{6}$/.test(profileRow.theme_color.trim())
+          ? profileRow.theme_color.trim()
+          : THEME_COLOR_PRESETS[0].hex,
     },
     ongoing: ongoingRaw,
     useAutoRunningText: dataRow?.use_auto_running_text ?? true,
@@ -104,14 +136,25 @@ function mapRowToDashboardData(
 
 export async function fetchGlobalWorkspaceSettings(): Promise<GlobalWorkspaceSettings> {
   if (!supabase) return getDefaultGlobalSettings();
-  const { data, error } = await supabase
+  const extended = await supabase
+    .from('workspace_settings')
+    .select('id, company_name, sales_list, synology_url, global_reminders, global_holidays')
+    .eq('id', 'global')
+    .maybeSingle();
+
+  if (!extended.error) {
+    return mapGlobalSettingsRow(extended.data as DbWorkspaceSettingsRow | null);
+  }
+
+  // Fallback for projects that haven't run the global_reminders/global_holidays column migration yet
+  const fallback = await supabase
     .from('workspace_settings')
     .select('id, company_name, sales_list, synology_url')
     .eq('id', 'global')
     .maybeSingle();
 
-  if (error || !data) return getDefaultGlobalSettings();
-  return mapGlobalSettingsRow(data as DbWorkspaceSettingsRow);
+  if (fallback.error || !fallback.data) return getDefaultGlobalSettings();
+  return mapGlobalSettingsRow(fallback.data as DbWorkspaceSettingsRow);
 }
 
 export async function updateGlobalWorkspaceSettings(
@@ -126,6 +169,8 @@ export async function updateGlobalWorkspaceSettings(
   if (updates.companyName !== undefined) payload.company_name = updates.companyName.trim();
   if (updates.salesList !== undefined) payload.sales_list = updates.salesList;
   if (updates.synologyUrl !== undefined) payload.synology_url = updates.synologyUrl.trim();
+  if (updates.globalReminders !== undefined) payload.global_reminders = updates.globalReminders;
+  if (updates.globalHolidays !== undefined) payload.global_holidays = updates.globalHolidays;
 
   const { error } = await supabase
     .from('workspace_settings')
@@ -135,6 +180,19 @@ export async function updateGlobalWorkspaceSettings(
     return { ok: false, error: error.message || 'Gagal menyimpan pengaturan perusahaan.' };
   }
   return { ok: true };
+}
+
+export async function updateUserThemeColor(
+  userId: string,
+  hexColor: string
+): Promise<void> {
+  if (!supabase || !userId) return;
+  const cleaned = hexColor.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(cleaned)) return;
+  await supabase
+    .from('user_profiles')
+    .update({ theme_color: cleaned, updated_at: new Date().toISOString() })
+    .eq('id', userId);
 }
 
 export async function loadSupabaseAccountsForUser(authUser: {
@@ -156,8 +214,17 @@ export async function loadSupabaseAccountsForUser(authUser: {
   // Read accessible profiles (own row for Anggota, all rows for Admin via RLS)
   let { data: profileRows, error: profileErr } = await supabase
     .from('user_profiles')
-    .select('id, email, role, full_name, job_title, avatar_url, created_at')
+    .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
     .order('created_at', { ascending: true });
+
+  if (profileErr && /theme_color/i.test(profileErr.message)) {
+    const legacyRes = await supabase
+      .from('user_profiles')
+      .select('id, email, role, full_name, job_title, avatar_url, created_at')
+      .order('created_at', { ascending: true });
+    profileRows = legacyRes.data as typeof profileRows;
+    profileErr = legacyRes.error;
+  }
 
   if (profileErr) {
     return { ok: false, error: `Gagal memuat profil akun: ${profileErr.message}` };
@@ -194,10 +261,18 @@ export async function loadSupabaseAccountsForUser(authUser: {
       { onConflict: 'user_id' }
     );
 
-    const retry = await supabase
+    let retry = await supabase
       .from('user_profiles')
-      .select('id, email, role, full_name, job_title, avatar_url, created_at')
+      .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
       .order('created_at', { ascending: true });
+
+    if (retry.error && /theme_color/i.test(retry.error.message)) {
+      const legacyRetry = await supabase
+        .from('user_profiles')
+        .select('id, email, role, full_name, job_title, avatar_url, created_at')
+        .order('created_at', { ascending: true });
+      retry = legacyRetry as typeof retry;
+    }
 
     if (retry.error) {
       return { ok: false, error: `Gagal memuat profil akun: ${retry.error.message}` };

@@ -233,6 +233,24 @@ export function formatCurrentWibTimestamp(now: Date = new Date()): string {
   return `${wib.day}/${wib.month}/${wib.year} ${hh}:${mm} WIB`;
 }
 
+export function mergeCustomHolidays(
+  primary: CustomHoliday[] = [],
+  secondary: CustomHoliday[] = []
+): CustomHoliday[] {
+  const seen = new Set<string>();
+  const result: CustomHoliday[] = [];
+  for (const h of [...primary, ...secondary]) {
+    const date = (h?.date ?? '').trim();
+    const name = (h?.name ?? '').trim();
+    if (!date || !name) continue;
+    const key = `${date}|${name.toLowerCase()}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ date, name });
+  }
+  return result;
+}
+
 export function isIndonesianHoliday(
   dateKey: string,
   customHolidays: CustomHoliday[] = []
@@ -306,19 +324,37 @@ export function getScheduledRunningTextSegments(
 ): RunningTextSegment[] {
   const wib = getWibTimeParts(now);
 
-  // Listed custom holiday / national holiday takes priority
-  const customMatch = customHolidays.find((h) => h.date === wib.dateKey);
-  const nationalMatch =
-    customMatch?.name?.trim() ||
+  // Listed custom holidays (Admin + member) and national holiday all display together
+  const customMatches = customHolidays
+    .filter((h) => h.date === wib.dateKey && h.name.trim())
+    .map((h) => h.name.trim());
+  const uniqueCustomNames = Array.from(
+    new Map(customMatches.map((n) => [n.toLowerCase(), n])).values()
+  );
+
+  const nationalName =
     FIXED_NATIONAL_HOLIDAYS[wib.dateKey] ||
     RECURRING_MONTH_DAY_HOLIDAYS[wib.monthDayKey];
 
-  if (nationalMatch) {
-    const trimmed = nationalMatch.trim();
-    const hasHariPrefix = /^hari\s+/i.test(trimmed);
+  const allHolidayNames = [...uniqueCustomNames];
+  if (
+    nationalName &&
+    !allHolidayNames.some((n) => n.toLowerCase() === nationalName.toLowerCase())
+  ) {
+    allHolidayNames.push(nationalName);
+  }
+
+  if (allHolidayNames.length > 0) {
+    const joined =
+      allHolidayNames.length === 1
+        ? allHolidayNames[0]
+        : `${allHolidayNames.slice(0, -1).join(', ')} & ${
+            allHolidayNames[allHolidayNames.length - 1]
+          }`;
+    const hasHariPrefix = /^hari\s+/i.test(allHolidayNames[0]);
     return [
       { text: hasHariPrefix ? 'Hari ini libur. Selamat ' : 'Hari ini libur. Selamat Hari ' },
-      { text: trimmed, highlight: true },
+      { text: joined, highlight: true },
       { text: '.' },
     ];
   }

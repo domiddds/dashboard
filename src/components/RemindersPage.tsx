@@ -16,6 +16,7 @@ import { DrumDatePicker } from './DrumDatePicker';
 
 interface RemindersPageProps {
   reminders: ReminderItem[];
+  isAdmin?: boolean;
   onBack: () => void;
   onOpenMenu: () => void;
   onAddReminder: (reminder: Omit<ReminderItem, 'id' | 'createdAt'>) => void;
@@ -127,6 +128,7 @@ function getDefaultWibDateAndTime(): { date: string; hour: number; minute: numbe
 
 export function RemindersPage({
   reminders,
+  isAdmin = false,
   onBack,
   onOpenMenu,
   onAddReminder,
@@ -198,11 +200,16 @@ export function RemindersPage({
       event: eventText.trim(),
       stopped: false,
       snoozedCount: 0,
+      isGlobal: isAdmin,
     });
 
     setEventText('');
     setIsTimeOpen(false);
-    setSuccessMsg(`Pengingat dijadwalkan pada ${date} pukul ${formattedTime} WIB.`);
+    setSuccessMsg(
+      isAdmin
+        ? `Pengingat dijadwalkan untuk semua Anggota pada ${date} pukul ${formattedTime} WIB.`
+        : `Pengingat dijadwalkan pada ${date} pukul ${formattedTime} WIB.`
+    );
   };
 
   return (
@@ -251,11 +258,24 @@ export function RemindersPage({
             onSubmit={handleSubmit}
             className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 md:p-6 space-y-4"
           >
-            <div className="flex items-center gap-2 pb-2.5 border-b border-slate-200 dark:border-slate-800">
-              <BellRing className="w-4 h-4" style={{ color: 'var(--theme-accent-text)' }} />
-              <h2 className="font-display text-xs md:text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">
-                Tambah Pengingat Baru
-              </h2>
+            <div className="flex items-center justify-between gap-2 flex-wrap pb-2.5 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2">
+                <BellRing className="w-4 h-4" style={{ color: 'var(--theme-accent-text)' }} />
+                <h2 className="font-display text-xs md:text-sm font-bold uppercase tracking-wider text-slate-900 dark:text-slate-100">
+                  Tambah Pengingat Baru
+                </h2>
+              </div>
+              {isAdmin && (
+                <span
+                  className="text-[10px] font-semibold px-2 py-0.5 rounded"
+                  style={{
+                    backgroundColor: 'var(--theme-accent-soft)',
+                    color: 'var(--theme-accent-text)',
+                  }}
+                >
+                  Otomatis tampil di semua Anggota
+                </span>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-[auto_auto_minmax(0,1fr)] gap-3 items-end">
@@ -400,6 +420,17 @@ export function RemindersPage({
                             Aktif
                           </span>
                         )}
+                        {item.isGlobal && (
+                          <span
+                            className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded"
+                            style={{
+                              backgroundColor: 'var(--theme-accent-soft)',
+                              color: 'var(--theme-accent-text)',
+                            }}
+                          >
+                            Semua Anggota
+                          </span>
+                        )}
                         {(item.snoozedCount ?? 0) > 0 && (
                           <span className="text-[10px] text-amber-600 dark:text-amber-400">
                             (Snooze {item.snoozedCount}x)
@@ -423,15 +454,17 @@ export function RemindersPage({
                           <RotateCcw className="w-3.5 h-3.5" />
                         </button>
                       )}
-                      <button
-                        type="button"
-                        onClick={() => onDeleteReminder(item.id)}
-                        title="Hapus pengingat"
-                        aria-label={`Hapus ${item.event}`}
-                        className="h-7 w-7 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      {(!item.isGlobal || isAdmin) && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteReminder(item.id)}
+                          title="Hapus pengingat"
+                          aria-label={`Hapus ${item.event}`}
+                          className="h-7 w-7 rounded border border-slate-200 dark:border-slate-700 text-slate-500 hover:text-red-600 dark:hover:text-red-400 hover:border-red-300 dark:hover:border-red-800 inline-flex items-center justify-center cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   </li>
                 ))}

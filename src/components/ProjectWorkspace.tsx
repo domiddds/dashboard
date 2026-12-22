@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
+  Bell,
   CheckCircle2,
   ChevronDown,
   ChevronLeft,
@@ -15,6 +16,7 @@ import {
 import {
   createEmptyWorkflowStage,
   formatProjectTitle,
+  formatProjectTitleWithMember,
   formatSurveyDateParts,
   parseSalesList,
   type ProjectItem,
@@ -33,6 +35,13 @@ import { DrumDatePicker } from './DrumDatePicker';
 import { FinishedTimelineView } from './FinishedTimelineView';
 import { WorkflowStageBlock } from './WorkflowStageBlock';
 
+export interface ProjectOwnerMeta {
+  ownerAccountId: string;
+  ownerLabel: string;
+  ownerThemeColor: string;
+  isOwnerAdmin: boolean;
+}
+
 interface ProjectWorkspaceProps {
   incomingProjects: ProjectItem[];
   finishedProjects: ProjectItem[];
@@ -40,6 +49,13 @@ interface ProjectWorkspaceProps {
   synologyUrl?: string;
   salesList?: string;
   profileFirstName: string;
+  isAdmin?: boolean;
+  isWholeView?: boolean;
+  viewingMemberLabel?: string;
+  viewingMemberColor?: string;
+  onClearViewingMember?: () => void;
+  getProjectMeta?: (project: ProjectItem) => ProjectOwnerMeta | undefined;
+  onNotifyMember?: (params: { project: ProjectItem; sectionName: string }) => void;
   onAddIncomingProject: (project: Omit<ProjectItem, 'id'>) => void;
   onUpdateIncomingProject: (id: string, updates: Partial<ProjectItem>) => void;
   onCompleteProject: (id: string) => void;
@@ -55,6 +71,13 @@ export function ProjectWorkspace({
   synologyUrl,
   salesList,
   profileFirstName,
+  isAdmin = false,
+  isWholeView = false,
+  viewingMemberLabel,
+  viewingMemberColor,
+  onClearViewingMember,
+  getProjectMeta,
+  onNotifyMember,
   onAddIncomingProject,
   onUpdateIncomingProject,
   onCompleteProject,
@@ -201,43 +224,80 @@ export function ProjectWorkspace({
       .map((entry) => entry.item);
   };
 
+  const getDisplayTitle = (project: ProjectItem): string => {
+    if (isWholeView && getProjectMeta) {
+      const meta = getProjectMeta(project);
+      return formatProjectTitleWithMember(project, meta?.ownerLabel);
+    }
+    return formatProjectTitle(project);
+  };
+
+  const getActiveSectionLabel = (
+    summary: ReturnType<typeof computeProjectWorkflowSummary>
+  ): string => {
+    if (!summary.isLaporanValid) return 'Laporan Survei';
+    if (!summary.isGambarKasarDone) {
+      return summary.statusText.toLowerCase().includes('revisi')
+        ? 'Revisi Gambar Kasar'
+        : 'Gambar Kasar';
+    }
+    if (!summary.isProsesEstimasiDone) {
+      return summary.statusText.toLowerCase().includes('revisi')
+        ? 'Revisi Proses Estimasi'
+        : 'Proses Estimasi';
+    }
+    return 'Selesai';
+  };
+
   const filteredIncoming = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const base = !q
       ? incomingProjects
       : incomingProjects.filter((item) => {
-          const title = formatProjectTitle(item).toLowerCase();
+          const meta = getProjectMeta?.(item);
+          const title = (
+            isWholeView && meta
+              ? formatProjectTitleWithMember(item, meta.ownerLabel)
+              : formatProjectTitle(item)
+          ).toLowerCase();
           return (
             title.includes(q) ||
             item.clientName.toLowerCase().includes(q) ||
             item.location.toLowerCase().includes(q) ||
             item.surveyDate.toLowerCase().includes(q) ||
             (item.sales ?? '').toLowerCase().includes(q) ||
+            (meta?.ownerLabel ?? '').toLowerCase().includes(q) ||
             item.notes.toLowerCase().includes(q)
           );
         });
 
     // Always put newer projects on top in Proyek Masuk
     return sortProjectsNewestFirst(base);
-  }, [incomingProjects, searchQuery]);
+  }, [incomingProjects, searchQuery, isWholeView, getProjectMeta]);
 
   const sortedFinished = useMemo(() => {
     const q = finishedSearchQuery.trim().toLowerCase();
     const base = !q
       ? finishedProjects
       : finishedProjects.filter((item) => {
-          const title = formatProjectTitle(item).toLowerCase();
+          const meta = getProjectMeta?.(item);
+          const title = (
+            isWholeView && meta
+              ? formatProjectTitleWithMember(item, meta.ownerLabel)
+              : formatProjectTitle(item)
+          ).toLowerCase();
           return (
             title.includes(q) ||
             item.clientName.toLowerCase().includes(q) ||
             item.location.toLowerCase().includes(q) ||
             item.surveyDate.toLowerCase().includes(q) ||
             (item.sales ?? '').toLowerCase().includes(q) ||
+            (meta?.ownerLabel ?? '').toLowerCase().includes(q) ||
             item.notes.toLowerCase().includes(q)
           );
         });
     return sortProjectsNewestFirst(base);
-  }, [finishedProjects, finishedSearchQuery]);
+  }, [finishedProjects, finishedSearchQuery, isWholeView, getProjectMeta]);
 
   const handleCreateProject = (e: React.FormEvent) => {
     e.preventDefault();
@@ -345,10 +405,26 @@ export function ProjectWorkspace({
       >
         {/* Panel Header */}
         <div className="px-3 md:px-6 py-2.5 md:py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2 md:gap-3 flex-nowrap shrink-0">
-          <div className="flex items-center shrink-0">
+          <div className="flex items-center gap-2 shrink-0 min-w-0">
             <h2 className="font-display text-sm md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap">
               PROYEK MASUK
             </h2>
+            {isAdmin && viewingMemberLabel && onClearViewingMember && (
+              <button
+                type="button"
+                onClick={onClearViewingMember}
+                title="Kembali ke tampilan semua Anggota"
+                className="h-6 px-2 rounded-md border text-[10.5px] font-semibold inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer transition-opacity hover:opacity-85"
+                style={{
+                  borderColor: viewingMemberColor || 'var(--theme-accent)',
+                  color: viewingMemberColor || 'var(--theme-accent-text)',
+                  backgroundColor: 'var(--theme-accent-soft)',
+                }}
+              >
+                <span className="truncate max-w-[140px]">{viewingMemberLabel}</span>
+                <X className="w-3 h-3 shrink-0" />
+              </button>
+            )}
           </div>
 
           <div className="flex items-center justify-end gap-1.5 md:gap-2 flex-1 min-w-0">
@@ -455,7 +531,11 @@ export function ProjectWorkspace({
               <div
                 className={`sticky top-0 z-10 bg-slate-50 dark:bg-slate-950/90 border-b border-slate-200 dark:border-slate-800 pl-3 pr-3 lg:pl-[52px] lg:pr-6 py-2 grid items-center gap-2 lg:gap-3 text-[10px] font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider ${
                   isFinishedOpen
-                    ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                    ? isAdmin
+                      ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[88px_minmax(0,1fr)_122px]'
+                      : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                    : isAdmin
+                    ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[96px_minmax(0,1fr)_208px_174px]'
                     : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                 }`}
               >
@@ -474,7 +554,8 @@ export function ProjectWorkspace({
                 {filteredIncoming.map((project) => {
                   const isExpanded = Boolean(expandedIds[project.id]);
                   const isEditing = editingId === project.id;
-                  const projectTitle = formatProjectTitle(project);
+                  const projectMeta = getProjectMeta?.(project);
+                  const projectTitle = getDisplayTitle(project);
                   const surveyParts = formatSurveyDateParts(project.surveyDate);
                   const summary = computeProjectWorkflowSummary(
                     project,
@@ -542,7 +623,11 @@ export function ProjectWorkspace({
                             <div
                               className={`pl-3 pr-2.5 lg:pl-[39px] lg:pr-[11px] py-[4px] grid items-start gap-2 lg:gap-3 ${
                                 isFinishedOpen
-                                  ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                                  ? isAdmin
+                                    ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[88px_minmax(0,1fr)_122px]'
+                                    : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                                  : isAdmin
+                                  ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[96px_minmax(0,1fr)_208px_174px]'
                                   : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                               }`}
                             >
@@ -588,7 +673,12 @@ export function ProjectWorkspace({
                               <div className="min-w-0">
                                 <div
                                   title={projectTitle}
-                                  style={{ color: 'var(--theme-accent)' }}
+                                  style={{
+                                    color:
+                                      isWholeView && projectMeta
+                                        ? projectMeta.ownerThemeColor
+                                        : 'var(--theme-accent)',
+                                  }}
                                   className={`text-xs md:text-[13px] font-semibold leading-tight transition-colors duration-150 ${
                                     useCompactIncoming ? 'break-words lg:truncate' : ''
                                   }`}
@@ -651,6 +741,23 @@ export function ProjectWorkspace({
                                 >
                                   <ChevronDown className="w-3.5 h-3.5 rotate-180 transition-transform duration-150" />
                                 </button>
+
+                                {isAdmin && onNotifyMember && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onNotifyMember({
+                                        project,
+                                        sectionName: getActiveSectionLabel(summary),
+                                      })
+                                    }
+                                    title={`Kirim peringatan deadline ${getActiveSectionLabel(summary)}`}
+                                    aria-label={`Kirim peringatan deadline ${getActiveSectionLabel(summary)} untuk ${projectTitle}`}
+                                    className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                  >
+                                    <Bell className="w-3 h-3" />
+                                  </button>
+                                )}
                               </div>
                             </div>
 
@@ -676,7 +783,7 @@ export function ProjectWorkspace({
                                     )}
                                   </div>
 
-                                  <div className="shrink-0">
+                                  <div className="shrink-0 flex items-center gap-1.5">
                                     <DrumDatePicker
                                       value={project.laporanSurveiDate}
                                       onChange={(date) =>
@@ -688,6 +795,22 @@ export function ProjectWorkspace({
                                       compact={true}
                                       ariaLabel="Tanggal Laporan Survei"
                                     />
+                                    {isAdmin && onNotifyMember && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onNotifyMember({
+                                            project,
+                                            sectionName: 'Laporan Survei',
+                                          })
+                                        }
+                                        title="Kirim peringatan deadline Laporan Survei"
+                                        aria-label={`Kirim peringatan deadline Laporan Survei untuk ${projectTitle}`}
+                                        className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                      >
+                                        <Bell className="w-3 h-3" />
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               </div>
@@ -704,6 +827,13 @@ export function ProjectWorkspace({
                                   deadlineTone={summary.gambarKasarTone}
                                   compactLayout={useCompactIncoming}
                                   synologyUrl={synologyUrl}
+                                  isAdmin={isAdmin}
+                                  onNotifySection={
+                                    onNotifyMember
+                                      ? (sectionName) =>
+                                          onNotifyMember({ project, sectionName })
+                                      : undefined
+                                  }
                                   onChangeStage={(nextGambarKasar) => {
                                     const hasPeProgress =
                                       project.prosesEstimasi.checked ||
@@ -771,6 +901,13 @@ export function ProjectWorkspace({
                                   deadlineTone={summary.prosesEstimasiTone}
                                   compactLayout={useCompactIncoming}
                                   synologyUrl={synologyUrl}
+                                  isAdmin={isAdmin}
+                                  onNotifySection={
+                                    onNotifyMember
+                                      ? (sectionName) =>
+                                          onNotifyMember({ project, sectionName })
+                                      : undefined
+                                  }
                                   onChangeStage={(nextProsesEstimasi) => {
                                     const isNewPeRevision =
                                       nextProsesEstimasi.revisions.length >
@@ -859,6 +996,23 @@ export function ProjectWorkspace({
                                         <ArrowRight className="w-3 h-3" />
                                       </button>
                                     )}
+
+                                    {isAdmin && onNotifyMember && (
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          onNotifyMember({
+                                            project,
+                                            sectionName: 'Selesai',
+                                          })
+                                        }
+                                        title="Kirim peringatan deadline Selesai"
+                                        aria-label={`Kirim peringatan deadline Selesai untuk ${projectTitle}`}
+                                        className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                                      >
+                                        <Bell className="w-3 h-3" />
+                                      </button>
+                                    )}
                                   </div>
                                 </div>
                               )}
@@ -870,7 +1024,11 @@ export function ProjectWorkspace({
                         <div
                           className={`pl-3 pr-3 lg:pl-[52px] lg:pr-6 py-1.5 grid items-start gap-2 lg:gap-3 ${
                             isFinishedOpen
-                              ? 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                              ? isAdmin
+                                ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[88px_minmax(0,1fr)_122px]'
+                                : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[88px_minmax(0,1fr)_92px]'
+                              : isAdmin
+                              ? 'grid-cols-[56px_minmax(0,1fr)_56px] lg:grid-cols-[96px_minmax(0,1fr)_208px_174px]'
                               : 'grid-cols-[56px_minmax(0,1fr)_26px] lg:grid-cols-[96px_minmax(0,1fr)_208px_144px]'
                           }`}
                         >
@@ -921,7 +1079,12 @@ export function ProjectWorkspace({
                           <div className="min-w-0">
                             <div
                               title={projectTitle}
-                              style={{ color: 'var(--theme-accent)' }}
+                              style={{
+                                color:
+                                  isWholeView && projectMeta
+                                    ? projectMeta.ownerThemeColor
+                                    : 'var(--theme-accent)',
+                              }}
                               className={`text-xs md:text-[13px] font-medium leading-tight transition-colors duration-150 ${
                                 useCompactIncoming ? 'break-words lg:truncate' : ''
                               }`}
@@ -987,6 +1150,23 @@ export function ProjectWorkspace({
                             >
                               <ChevronDown className="w-3.5 h-3.5 transition-transform duration-150" />
                             </button>
+
+                            {isAdmin && onNotifyMember && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNotifyMember({
+                                    project,
+                                    sectionName: getActiveSectionLabel(summary),
+                                  })
+                                }
+                                title={`Kirim peringatan deadline ${getActiveSectionLabel(summary)}`}
+                                aria-label={`Kirim peringatan deadline ${getActiveSectionLabel(summary)} untuk ${projectTitle}`}
+                                className="h-6 w-6 rounded border border-amber-300/90 dark:border-amber-700/80 bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 hover:bg-amber-500 hover:text-white hover:border-amber-500 inline-flex items-center justify-center transition-colors cursor-pointer"
+                              >
+                                <Bell className="w-3 h-3" />
+                              </button>
+                            )}
                           </div>
                         </div>
                       )}
@@ -1137,7 +1317,7 @@ export function ProjectWorkspace({
                 {/* Phone & Tablet (portrait + landscape) Stacked List with read-only expandable timeline */}
                 <div className="xl:hidden divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
                   {sortedFinished.map((project) => {
-                    const projectTitle = formatProjectTitle(project);
+                    const projectTitle = getDisplayTitle(project);
                     const surveyParts = formatSurveyDateParts(project.surveyDate);
                     const isDeal = Boolean(project.isDeal);
                     const isFinishedExpanded = expandedFinishedId === project.id;
@@ -1337,7 +1517,7 @@ export function ProjectWorkspace({
                 </thead>
                 <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
                   {sortedFinished.map((project) => {
-                    const projectTitle = formatProjectTitle(project);
+                    const projectTitle = getDisplayTitle(project);
                     const surveyParts = formatSurveyDateParts(project.surveyDate);
                     const isDeal = Boolean(project.isDeal);
                     return (

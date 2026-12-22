@@ -7,6 +7,7 @@ export interface ProfileConfig {
   avatarUrl: string;
   synologyUrl?: string;
   salesList?: string;
+  themeColor?: string;
 }
 
 export interface OngoingWorkflowItem {
@@ -70,6 +71,22 @@ export function formatProjectTitle(project: Pick<ProjectItem, 'clientName' | 'lo
   const loc = project.location.trim();
   if (client && loc) return `${client}, ${loc}`;
   return client || loc || 'Proyek Tanpa Nama';
+}
+
+export function formatMemberShortLabel(profile: Pick<ProfileConfig, 'name' | 'role'>): string {
+  const firstName = profile.name.trim().split(/\s+/)[0] || 'Anggota';
+  const role = profile.role.trim() || 'Staff';
+  return `${firstName}, ${role}`;
+}
+
+export function formatProjectTitleWithMember(
+  project: Pick<ProjectItem, 'clientName' | 'location'>,
+  memberLabel?: string
+): string {
+  const base = formatProjectTitle(project);
+  const label = memberLabel?.trim();
+  if (!label) return base;
+  return `${base} — ${label}`;
 }
 
 export function parseSalesList(salesList?: string): string[] {
@@ -149,6 +166,8 @@ export interface ReminderItem {
   event: string;
   stopped?: boolean;
   snoozedCount?: number;
+  isGlobal?: boolean;
+  createdBy?: string;
   createdAt: string;
 }
 

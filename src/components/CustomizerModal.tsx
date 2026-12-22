@@ -5,7 +5,7 @@ import {
   COMPANY_NAME_TOO_LONG_WARNING,
   isCompanyNameTooLong,
 } from '../utils/profileFormat';
-import { DAILY_MESSAGE_SLOTS } from '../utils/runningTextSchedule';
+import { DAILY_MESSAGE_SLOTS, type CustomHoliday } from '../utils/runningTextSchedule';
 import { DrumDatePicker } from './DrumDatePicker';
 
 export type CustomizerTab = 'profile' | 'ongoing' | 'marquee';
@@ -13,6 +13,9 @@ export type CustomizerTab = 'profile' | 'ongoing' | 'marquee';
 interface CustomizerModalProps {
   initialTab: CustomizerTab;
   data: DashboardReservedData;
+  isAdmin?: boolean;
+  globalHolidays?: CustomHoliday[];
+  onSaveGlobalHolidays?: (holidays: CustomHoliday[]) => void;
   onSave: (updated: DashboardReservedData) => void;
   onClose: () => void;
 }
@@ -55,6 +58,9 @@ function buildInitialDailyMessages(
 export function CustomizerModal({
   initialTab,
   data,
+  isAdmin = false,
+  globalHolidays = [],
+  onSaveGlobalHolidays,
   onSave,
   onClose,
 }: CustomizerModalProps) {
@@ -64,8 +70,9 @@ export function CustomizerModal({
     buildInitialDailyMessages(data.dailyMessages)
   );
   const [holidayRows, setHolidayRows] = useState<HolidayRowDraft[]>(() => {
-    if (data.customHolidays.length > 0) {
-      return data.customHolidays.map((h, idx) => ({
+    const initialList = isAdmin && globalHolidays.length > 0 ? globalHolidays : data.customHolidays;
+    if (initialList.length > 0) {
+      return initialList.map((h, idx) => ({
         id: `hol-${idx}-${h.date}`,
         dateDdMmYyyy: isoToDdMmYyyy(h.date),
         name: h.name,
@@ -176,6 +183,9 @@ export function CustomizerModal({
         }))
         .filter((h) => h.date && h.name);
 
+      if (isAdmin && onSaveGlobalHolidays) {
+        onSaveGlobalHolidays(parsedHolidays);
+      }
       onSave({
         ...data,
         useAutoRunningText: true,
@@ -192,6 +202,9 @@ export function CustomizerModal({
     } else if (initialTab === 'ongoing') {
       onSave({ ...data, ongoing: DEFAULT_RESERVED_DATA.ongoing });
     } else if (initialTab === 'marquee') {
+      if (isAdmin && onSaveGlobalHolidays) {
+        onSaveGlobalHolidays([]);
+      }
       onSave({
         ...data,
         useAutoRunningText: true,
@@ -415,16 +428,23 @@ export function CustomizerModal({
               {/* Right Column: Daftar Hari Libur */}
               <div className="flex flex-col min-h-0 border border-slate-200 dark:border-slate-800 rounded-lg overflow-visible bg-slate-50/50 dark:bg-slate-950/40">
                 <div className="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-t-lg flex items-center justify-between gap-2 shrink-0">
-                  <h3
-                    className="font-display text-xs font-bold tracking-wider uppercase"
-                    style={{ color: 'var(--theme-accent)' }}
-                  >
-                    Daftar Hari Libur
-                  </h3>
+                  <div className="min-w-0">
+                    <h3
+                      className="font-display text-xs font-bold tracking-wider uppercase"
+                      style={{ color: 'var(--theme-accent)' }}
+                    >
+                      Daftar Hari Libur
+                    </h3>
+                    {isAdmin && (
+                      <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight">
+                        Otomatis berlaku untuk semua Anggota
+                      </p>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={handleAddHolidayRow}
-                    className="h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer"
+                    className="h-6 px-2 rounded text-[11px] font-semibold inline-flex items-center gap-1 transition-opacity hover:opacity-90 cursor-pointer shrink-0"
                     style={{
                       backgroundColor: 'var(--theme-accent)',
                       color: 'var(--theme-accent-contrast)',
@@ -436,9 +456,30 @@ export function CustomizerModal({
                 </div>
 
                 <div className="flex-1 min-h-0 overflow-y-auto p-3 pb-28 space-y-2 max-h-[58vh]">
+                  {!isAdmin && globalHolidays.length > 0 && (
+                    <div className="mb-2 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-100/80 dark:bg-slate-900/70 p-2.5 space-y-1.5">
+                      <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                        Hari Libur dari Admin (Otomatis)
+                      </div>
+                      <ul className="space-y-1">
+                        {globalHolidays.map((h, i) => (
+                          <li
+                            key={`${h.date}-${i}`}
+                            className="flex items-center justify-between gap-2 text-[11px] text-slate-700 dark:text-slate-200"
+                          >
+                            <span className="font-medium truncate">{h.name}</span>
+                            <span className="font-mono-tabular text-[10.5px] text-slate-500 dark:text-slate-400 shrink-0">
+                              {isoToDdMmYyyy(h.date) || h.date}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
                   <div className="grid grid-cols-[126px_minmax(0,1fr)_28px] gap-2 px-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                     <div>Tanggal</div>
-                    <div>Nama Hari Libur</div>
+                    <div>{isAdmin ? 'Nama Hari Libur' : 'Hari Libur Tambahan Saya'}</div>
                     <div aria-label="Hapus" />
                   </div>
 

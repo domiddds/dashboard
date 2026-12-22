@@ -198,6 +198,10 @@ export function normalizeReservedData(raw: unknown): DashboardReservedData {
       synologyUrl:
         parsed.profile?.synologyUrl ?? DEFAULT_RESERVED_DATA.profile.synologyUrl,
       salesList: parsed.profile?.salesList ?? DEFAULT_RESERVED_DATA.profile.salesList,
+      themeColor:
+        typeof parsed.profile?.themeColor === 'string' && parsed.profile.themeColor.trim()
+          ? parsed.profile.themeColor.trim()
+          : undefined,
     },
     ongoing: parsed.ongoing ?? DEFAULT_RESERVED_DATA.ongoing,
     useAutoRunningText: parsed.useAutoRunningText ?? true,
@@ -368,6 +372,8 @@ export function getGlobalWorkspaceSettings(accounts?: UserAccount[]): {
   companyName: string;
   salesList: string;
   synologyUrl: string;
+  globalReminders: DashboardReservedData['reminders'];
+  globalHolidays: DashboardReservedData['customHolidays'];
 } {
   const list = accounts ?? loadAccounts();
   const adminAcc = list.find((a) => a.role === 'admin' || a.email === ADMIN_EMAIL);
@@ -377,6 +383,11 @@ export function getGlobalWorkspaceSettings(accounts?: UserAccount[]): {
       DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: adminAcc?.data.profile.salesList ?? '',
     synologyUrl: adminAcc?.data.profile.synologyUrl?.trim() || SYNOLOGY_DRIVE_URL,
+    globalReminders: (adminAcc?.data.reminders ?? []).filter((r) => r.isGlobal !== false).map((r) => ({
+      ...r,
+      isGlobal: true,
+    })),
+    globalHolidays: adminAcc?.data.customHolidays ?? [],
   };
 }
 
@@ -550,6 +561,7 @@ export function updateAccountDetails(params: {
     if (params.profile.name !== undefined) nextProfile.name = params.profile.name;
     if (params.profile.role !== undefined) nextProfile.role = params.profile.role;
     if (params.profile.avatarUrl !== undefined) nextProfile.avatarUrl = params.profile.avatarUrl;
+    if (params.profile.themeColor !== undefined) nextProfile.themeColor = params.profile.themeColor;
   }
 
   const updatedAccount: UserAccount = {

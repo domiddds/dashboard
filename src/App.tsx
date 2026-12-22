@@ -4,15 +4,18 @@ import { AuthScreen } from './components/AuthScreen';
 import { BottomToolbar } from './components/BottomToolbar';
 import { CustomizerModal, type CustomizerTab } from './components/CustomizerModal';
 import { DashboardHeader } from './components/DashboardHeader';
+import { DeadlineWarningModal } from './components/DeadlineWarningModal';
 import { FullReportView } from './components/FullReportView';
 import { MemberVerificationModal } from './components/MemberVerificationModal';
 import { MyAccountPage } from './components/MyAccountPage';
-import { ProjectWorkspace } from './components/ProjectWorkspace';
+import { ProjectWorkspace, type ProjectOwnerMeta } from './components/ProjectWorkspace';
 import { ReminderAlarmModal } from './components/ReminderAlarmModal';
 import { RemindersPage } from './components/RemindersPage';
 import { RunningTextBar } from './components/RunningTextBar';
 import {
   DEFAULT_RESERVED_DATA,
+  formatMemberShortLabel,
+  formatProjectTitle,
   SYNOLOGY_DRIVE_URL,
   THEME_COLOR_PRESETS,
   type DashboardReservedData,
@@ -32,7 +35,18 @@ import {
   type SafeUserAccount,
   type UserAccount,
 } from './utils/authStore';
-import { formatCurrentWibTimestamp, getWibTimeParts } from './utils/runningTextSchedule';
+import {
+  acknowledgeDeadlineWarning,
+  fetchUnreadWarningsForUser,
+  sendDeadlineWarning,
+  type DeadlineWarning,
+} from './utils/deadlineWarningStore';
+import {
+  formatCurrentWibTimestamp,
+  getWibTimeParts,
+  mergeCustomHolidays,
+  type CustomHoliday,
+} from './utils/runningTextSchedule';
 import {
   ensureSupabaseInitialized,
   isSupabaseConfigured,
@@ -45,6 +59,8 @@ import {
   supabaseDeleteMemberProfile,
   supabaseSignOut,
   supabaseUpdateAccountDetails,
+  updateGlobalWorkspaceSettings,
+  updateUserThemeColor,
   type GlobalWorkspaceSettings,
 } from './utils/supabaseService';
 import { applyTemplateAccent } from './utils/theme';
@@ -102,6 +118,8 @@ export default function App() {
       companyName: DEFAULT_RESERVED_DATA.profile.companyName,
       salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
       synologyUrl: SYNOLOGY_DRIVE_URL,
+      globalReminders: [],
+      globalHolidays: [],
     });
   const [isAuthLoading, setIsAuthLoading] = useState<boolean>(true);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -116,6 +134,17 @@ export default function App() {
   const [activeView, setActiveView] = useState<ActivePageView>('dashboard');
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isVerificationModalOpen, setIsVerificationModalOpen] = useState(false);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
+  const [activeWarningPreview, setActiveWarningPreview] = useState<{
+    sectionName: string;
+    projectTitle: string;
+    accentColor: string;
+    recipientLabel: string;
+  } | null>(null);
+  const [incomingWarning, setIncomingWarning] = useState<DeadlineWarning | null>(null);
+  const [globalReminderOverrides, setGlobalReminderOverrides] = useState<
+    Record<string, { stopped?: boolean; date?: string; time?: string; snoozedCount?: number }>
+  >({});
   const [nowWibKey, setNowWibKey] = useState<number>(() => getCurrentWibEpochKey());
 
   const saveTimerRef = useRef<number | null>(null);
@@ -236,14 +265,231 @@ export default function App() {
     [safeAccounts, sessionAccountId]
   );
 
-  // Global company name, sales list, and synology URL always come from Admin
-  const globalSettings = useMemo(
+  // Global settings (company name, sales, synology URL, shared Admin reminders & holidays)
+  const globalSettings = useMemo<GlobalWorkspaceSettings>(() => {
+    if (supabaseMode) return remoteGlobalSettings;
+    const localGlobal = getGlobalWorkspaceSettings(accounts);
+    return {
+      companyName: localGlobal.companyName,
+      salesList: localGlobal.salesList,
+      synologyUrl: localGlobal.synologyUrl,
+      globalReminders: localGlobal.globalReminders ?? [],
+      globalHolidays: localGlobal.globalHolidays ?? [],
+    };
+  }, [supabaseMode, remoteGlobalSettings, accounts]);
+
+  const isAdmin = currentAccount?.role === 'admin';
+
+  // Load per-user local overrides for shared global reminders
+  useEffect(() => {
+    if (!currentAccount) {
+      setGlobalReminderOverrides({});
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(
+        `wf_global_reminder_states_v1_${currentAccount.id}`
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as Record<
+          string,
+          { stopped?: boolean; date?: string; time?: string; snoozedCount?: number }
+        >;
+        setGlobalReminderOverrides(parsed && typeof parsed === 'object' ? parsed : {});
+      } else {
+        setGlobalReminderOverrides({});
+      }
+    } catch {
+      setGlobalReminderOverrides({});
+    }
+  }, [currentAccount?.id]);
+
+  // Sync active accent color with the logged-in user's saved profile themeColor
+  useEffect(() => {
+    const savedTheme = currentAccount?.data.profile.themeColor;
+    if (savedTheme && /^#[0-9a-fA-F]{6}$/.test(savedTheme.trim())) {
+      setAccentColor(savedTheme.trim());
+    }
+  }, [currentAccount?.id]);
+
+  // Poll unread deadline warnings for current user (real-time Admin -> Anggota alerts)
+  useEffect(() => {
+    if (!currentAccount) {
+      setIncomingWarning(null);
+      return;
+    }
+    let cancelled = false;
+    const checkWarnings = async () => {
+      const items = await fetchUnreadWarningsForUser(supabaseMode, currentAccount.id);
+      if (!cancelled) {
+        setIncomingWarning(items[0] ?? null);
+      }
+    };
+    void checkWarnings();
+    const timer = window.setInterval(() => {
+      void checkWarnings();
+    }, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [currentAccount?.id, supabaseMode]);
+
+  // Periodically refresh shared Admin settings & (for Admin) live member dashboards/colors in Supabase mode
+  useEffect(() => {
+    if (!supabaseMode || !currentAccount || !supabase) return;
+    let cancelled = false;
+    const syncRemote = async () => {
+      if (pendingSaveRef.current || saveTimerRef.current !== null) return;
+      const latestGlobal = await fetchGlobalWorkspaceSettings();
+      if (!cancelled) setRemoteGlobalSettings(latestGlobal);
+      if (currentAccount.role === 'admin' && supabase) {
+        const {
+          data: { session },
+        } = await supabase.auth.getSession();
+        if (session?.user && !cancelled && !pendingSaveRef.current) {
+          const res = await loadSupabaseAccountsForUser(session.user);
+          if (res.ok && !cancelled && !pendingSaveRef.current) {
+            setRemoteAccounts(res.accounts);
+            setRemoteGlobalSettings(res.globalSettings);
+          }
+        }
+      }
+    };
+    const timer = window.setInterval(() => {
+      void syncRemote();
+    }, 8000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [supabaseMode, currentAccount?.id, currentAccount?.role]);
+
+  // Ensure selectedMemberId remains valid if an account is deleted
+  useEffect(() => {
+    if (
+      selectedMemberId &&
+      !safeAccounts.some((a) => a.id === selectedMemberId && a.role !== 'admin')
+    ) {
+      setSelectedMemberId(null);
+    }
+  }, [safeAccounts, selectedMemberId]);
+
+  const footerMembers = useMemo(
     () =>
-      supabaseMode
-        ? remoteGlobalSettings
-        : getGlobalWorkspaceSettings(accounts),
-    [supabaseMode, remoteGlobalSettings, accounts]
+      safeAccounts
+        .filter((acc) => acc.role !== 'admin')
+        .map((acc) => ({
+          id: acc.id,
+          label: formatMemberShortLabel(acc.data.profile),
+          themeColor: acc.data.profile.themeColor?.trim() || THEME_COLOR_PRESETS[0].hex,
+        })),
+    [safeAccounts]
   );
+
+  const selectedMemberAccount = useMemo(
+    () =>
+      isAdmin && selectedMemberId
+        ? safeAccounts.find((a) => a.id === selectedMemberId) ?? null
+        : null,
+    [isAdmin, selectedMemberId, safeAccounts]
+  );
+
+  const isWholeView = Boolean(isAdmin && !selectedMemberAccount);
+
+  // Build project owner metadata map for Admin whole-view & member-view
+  const {
+    displayIncomingProjects,
+    displayFinishedProjects,
+    projectMetaById,
+    projectOwnerIdByKey,
+  } = useMemo(() => {
+    const metaMap = new Map<string, ProjectOwnerMeta>();
+    const ownerMap = new Map<string, string>();
+
+    const makeMeta = (acc: SafeUserAccount): ProjectOwnerMeta => ({
+      ownerAccountId: acc.id,
+      ownerLabel: formatMemberShortLabel(acc.data.profile),
+      ownerThemeColor: acc.data.profile.themeColor?.trim() || THEME_COLOR_PRESETS[0].hex,
+      isOwnerAdmin: acc.role === 'admin',
+    });
+
+    if (isWholeView) {
+      const allIncoming: ProjectItem[] = [];
+      const allFinished: ProjectItem[] = [];
+      for (const acc of safeAccounts) {
+        const meta = makeMeta(acc);
+        for (const p of acc.data.incomingProjects) {
+          allIncoming.push(p);
+          metaMap.set(p.id, meta);
+          ownerMap.set(`incoming:${p.id}`, acc.id);
+        }
+        for (const p of acc.data.finishedProjects) {
+          allFinished.push(p);
+          metaMap.set(p.id, meta);
+          ownerMap.set(`finished:${p.id}`, acc.id);
+        }
+      }
+      return {
+        displayIncomingProjects: allIncoming,
+        displayFinishedProjects: allFinished,
+        projectMetaById: metaMap,
+        projectOwnerIdByKey: ownerMap,
+      };
+    }
+
+    const targetAcc = selectedMemberAccount ?? currentAccount;
+    if (!targetAcc) {
+      return {
+        displayIncomingProjects: [] as ProjectItem[],
+        displayFinishedProjects: [] as ProjectItem[],
+        projectMetaById: metaMap,
+        projectOwnerIdByKey: ownerMap,
+      };
+    }
+
+    const meta = makeMeta(targetAcc);
+    for (const p of targetAcc.data.incomingProjects) {
+      metaMap.set(p.id, meta);
+      ownerMap.set(`incoming:${p.id}`, targetAcc.id);
+    }
+    for (const p of targetAcc.data.finishedProjects) {
+      metaMap.set(p.id, meta);
+      ownerMap.set(`finished:${p.id}`, targetAcc.id);
+    }
+
+    return {
+      displayIncomingProjects: targetAcc.data.incomingProjects,
+      displayFinishedProjects: targetAcc.data.finishedProjects,
+      projectMetaById: metaMap,
+      projectOwnerIdByKey: ownerMap,
+    };
+  }, [isWholeView, selectedMemberAccount, currentAccount, safeAccounts]);
+
+  const effectiveReminders = useMemo<ReminderItem[]>(() => {
+    if (!currentAccount) return [];
+    const shared = (globalSettings.globalReminders ?? []).map((r) => {
+      const ov = globalReminderOverrides[r.id];
+      return {
+        ...r,
+        isGlobal: true,
+        date: ov?.date ?? r.date,
+        time: ov?.time ?? r.time,
+        stopped: ov?.stopped ?? false,
+        snoozedCount: ov?.snoozedCount ?? 0,
+      };
+    });
+    const sharedIds = new Set(shared.map((r) => r.id));
+    const personal = (currentAccount.data.reminders ?? []).filter(
+      (r) => !r.isGlobal && !sharedIds.has(r.id)
+    );
+    return [...shared, ...personal];
+  }, [currentAccount, globalSettings.globalReminders, globalReminderOverrides]);
+
+  const effectiveCustomHolidays = useMemo<CustomHoliday[]>(() => {
+    const targetHolidays = (selectedMemberAccount ?? currentAccount)?.data.customHolidays ?? [];
+    return mergeCustomHolidays(globalSettings.globalHolidays, targetHolidays);
+  }, [globalSettings.globalHolidays, selectedMemberAccount, currentAccount]);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -278,8 +524,7 @@ export default function App() {
 
   const activeAlarmReminder = useMemo<ReminderItem | null>(() => {
     if (!currentAccount) return null;
-    const list = currentAccount.data.reminders ?? [];
-    for (const rem of list) {
+    for (const rem of effectiveReminders) {
       if (rem.stopped) continue;
       const targetKey = parseReminderToWibEpochKey(rem.date, rem.time);
       if (targetKey !== null && nowWibKey >= targetKey) {
@@ -287,7 +532,7 @@ export default function App() {
       }
     }
     return null;
-  }, [currentAccount, nowWibKey]);
+  }, [currentAccount, effectiveReminders, nowWibKey]);
 
   const flushSupabaseSave = useCallback(async () => {
     const pending = pendingSaveRef.current;
@@ -301,17 +546,18 @@ export default function App() {
     }
   }, []);
 
-  const mutateCurrentData = (
+  const mutateAccountDataById = (
+    targetAccountId: string,
     updater: (prev: DashboardReservedData) => DashboardReservedData
   ) => {
-    if (!sessionAccountId) return;
+    if (!targetAccountId) return;
 
     if (supabaseMode) {
       setRemoteAccounts((prevAccounts) => {
-        const target = prevAccounts.find((a) => a.id === sessionAccountId);
+        const target = prevAccounts.find((a) => a.id === targetAccountId);
         if (!target) return prevAccounts;
         const nextData = updater(target.data);
-        pendingSaveRef.current = { userId: sessionAccountId, data: nextData };
+        pendingSaveRef.current = { userId: targetAccountId, data: nextData };
         if (saveTimerRef.current !== null) {
           window.clearTimeout(saveTimerRef.current);
         }
@@ -320,18 +566,71 @@ export default function App() {
           void flushSupabaseSave();
         }, 350);
         return prevAccounts.map((acc) =>
-          acc.id === sessionAccountId ? { ...acc, data: nextData } : acc
+          acc.id === targetAccountId ? { ...acc, data: nextData } : acc
         );
       });
       return;
     }
 
     setAccounts((prevAccounts) => {
-      const target = prevAccounts.find((a) => a.id === sessionAccountId);
+      const target = prevAccounts.find((a) => a.id === targetAccountId);
       if (!target) return prevAccounts;
       const nextData = updater(target.data);
-      return updateAccountData(sessionAccountId, nextData);
+      return updateAccountData(targetAccountId, nextData);
     });
+  };
+
+  const mutateCurrentData = (
+    updater: (prev: DashboardReservedData) => DashboardReservedData
+  ) => {
+    if (!sessionAccountId) return;
+    mutateAccountDataById(sessionAccountId, updater);
+  };
+
+  const persistGlobalReminderOverrides = (
+    next: Record<string, { stopped?: boolean; date?: string; time?: string; snoozedCount?: number }>
+  ) => {
+    setGlobalReminderOverrides(next);
+    if (!currentAccount) return;
+    try {
+      window.localStorage.setItem(
+        `wf_global_reminder_states_v1_${currentAccount.id}`,
+        JSON.stringify(next)
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const themeSaveTimerRef = useRef<number | null>(null);
+  const handleChangeAccentColor = (hex: string) => {
+    setAccentColor(hex);
+    if (!currentAccount) return;
+    if (supabaseMode) {
+      setRemoteAccounts((prev) =>
+        prev.map((acc) =>
+          acc.id === currentAccount.id
+            ? { ...acc, data: { ...acc.data, profile: { ...acc.data.profile, themeColor: hex } } }
+            : acc
+        )
+      );
+      if (themeSaveTimerRef.current !== null) {
+        window.clearTimeout(themeSaveTimerRef.current);
+      }
+      themeSaveTimerRef.current = window.setTimeout(() => {
+        themeSaveTimerRef.current = null;
+        void updateUserThemeColor(currentAccount.id, hex);
+      }, 250);
+    } else {
+      const res = updateAccountDetails({
+        accountId: currentAccount.id,
+        actorRole: currentAccount.role,
+        profile: { themeColor: hex },
+      });
+      if (res.ok) {
+        setAccounts(res.accounts);
+      }
+    }
   };
 
   const handleAuthenticated = (account?: UserAccount) => {
@@ -364,6 +663,9 @@ export default function App() {
     setActiveView('dashboard');
     setIsSidebarOpen(false);
     setIsVerificationModalOpen(false);
+    setSelectedMemberId(null);
+    setActiveWarningPreview(null);
+    setIncomingWarning(null);
     setCustomizerTab(null);
     setSyncError(null);
   };
@@ -469,8 +771,27 @@ export default function App() {
     const newReminder: ReminderItem = {
       ...reminder,
       id: `rem-${Date.now()}`,
+      isGlobal: isAdmin,
+      createdBy: currentAccount?.data.profile.name || 'Admin',
       createdAt: new Date().toISOString(),
     };
+
+    if (isAdmin) {
+      if (supabaseMode) {
+        const nextGlobal = [newReminder, ...(globalSettings.globalReminders ?? [])];
+        setRemoteGlobalSettings((prev) => ({ ...prev, globalReminders: nextGlobal }));
+        void updateGlobalWorkspaceSettings({ globalReminders: nextGlobal }).then((res) => {
+          if (!res.ok) setSyncError(`Gagal menyiarkan pengingat: ${res.error}`);
+        });
+      } else {
+        mutateCurrentData((prev) => ({
+          ...prev,
+          reminders: [newReminder, ...(prev.reminders ?? [])],
+        }));
+      }
+      return;
+    }
+
     mutateCurrentData((prev) => ({
       ...prev,
       reminders: [newReminder, ...(prev.reminders ?? [])],
@@ -478,6 +799,21 @@ export default function App() {
   };
 
   const handleDeleteReminder = (id: string) => {
+    const isGlobalItem = (globalSettings.globalReminders ?? []).some((r) => r.id === id);
+    if (isGlobalItem) {
+      if (!isAdmin) return;
+      if (supabaseMode) {
+        const nextGlobal = (globalSettings.globalReminders ?? []).filter((r) => r.id !== id);
+        setRemoteGlobalSettings((prev) => ({ ...prev, globalReminders: nextGlobal }));
+        void updateGlobalWorkspaceSettings({ globalReminders: nextGlobal });
+      } else {
+        mutateCurrentData((prev) => ({
+          ...prev,
+          reminders: (prev.reminders ?? []).filter((r) => r.id !== id),
+        }));
+      }
+      return;
+    }
     mutateCurrentData((prev) => ({
       ...prev,
       reminders: (prev.reminders ?? []).filter((r) => r.id !== id),
@@ -485,6 +821,17 @@ export default function App() {
   };
 
   const handleReactivateReminder = (id: string) => {
+    const isGlobalItem = (globalSettings.globalReminders ?? []).some((r) => r.id === id);
+    if (isGlobalItem) {
+      persistGlobalReminderOverrides({
+        ...globalReminderOverrides,
+        [id]: {
+          ...globalReminderOverrides[id],
+          stopped: false,
+        },
+      });
+      return;
+    }
     mutateCurrentData((prev) => ({
       ...prev,
       reminders: (prev.reminders ?? []).map((r) =>
@@ -494,6 +841,17 @@ export default function App() {
   };
 
   const handleStopAlarm = (id: string) => {
+    const isGlobalItem = (globalSettings.globalReminders ?? []).some((r) => r.id === id);
+    if (isGlobalItem) {
+      persistGlobalReminderOverrides({
+        ...globalReminderOverrides,
+        [id]: {
+          ...globalReminderOverrides[id],
+          stopped: true,
+        },
+      });
+      return;
+    }
     mutateCurrentData((prev) => ({
       ...prev,
       reminders: (prev.reminders ?? []).map((r) =>
@@ -503,11 +861,26 @@ export default function App() {
   };
 
   const handleSnoozeAlarm = (id: string) => {
+    const targetRem = effectiveReminders.find((r) => r.id === id);
+    if (!targetRem) return;
+    const shifted = addFiveMinutesToReminder(targetRem.date, targetRem.time);
+    const isGlobalItem = (globalSettings.globalReminders ?? []).some((r) => r.id === id);
+    if (isGlobalItem) {
+      persistGlobalReminderOverrides({
+        ...globalReminderOverrides,
+        [id]: {
+          date: shifted.date,
+          time: shifted.time,
+          snoozedCount: (targetRem.snoozedCount ?? 0) + 1,
+          stopped: false,
+        },
+      });
+      return;
+    }
     mutateCurrentData((prev) => ({
       ...prev,
       reminders: (prev.reminders ?? []).map((r) => {
         if (r.id !== id) return r;
-        const shifted = addFiveMinutesToReminder(r.date, r.time);
         return {
           ...r,
           date: shifted.date,
@@ -519,12 +892,33 @@ export default function App() {
     }));
   };
 
+  const handleSaveGlobalHolidays = (holidays: CustomHoliday[]) => {
+    if (!isAdmin) return;
+    if (supabaseMode) {
+      setRemoteGlobalSettings((prev) => ({ ...prev, globalHolidays: holidays }));
+      void updateGlobalWorkspaceSettings({ globalHolidays: holidays }).then((res) => {
+        if (!res.ok) setSyncError(`Gagal menyiarkan hari libur: ${res.error}`);
+      });
+    }
+  };
+
+  const resolveProjectOwnerAccountId = (
+    id: string,
+    list: 'incoming' | 'finished'
+  ): string | null => {
+    const mapped = projectOwnerIdByKey.get(`${list}:${id}`);
+    if (mapped) return mapped;
+    return selectedMemberAccount?.id ?? sessionAccountId;
+  };
+
   const handleAddIncomingProject = (project: Omit<ProjectItem, 'id'>) => {
+    const targetOwnerId = selectedMemberAccount?.id ?? sessionAccountId;
+    if (!targetOwnerId) return;
     const newItem: ProjectItem = {
       ...project,
       id: `prj-${Date.now()}`,
     };
-    mutateCurrentData((prev) => ({
+    mutateAccountDataById(targetOwnerId, (prev) => ({
       ...prev,
       incomingProjects: [newItem, ...prev.incomingProjects],
     }));
@@ -534,7 +928,9 @@ export default function App() {
     id: string,
     updates: Partial<ProjectItem>
   ) => {
-    mutateCurrentData((prev) => ({
+    const targetOwnerId = resolveProjectOwnerAccountId(id, 'incoming');
+    if (!targetOwnerId) return;
+    mutateAccountDataById(targetOwnerId, (prev) => ({
       ...prev,
       incomingProjects: prev.incomingProjects.map((item) =>
         item.id === id ? { ...item, ...updates } : item
@@ -543,7 +939,9 @@ export default function App() {
   };
 
   const handleCompleteProject = (id: string) => {
-    mutateCurrentData((prev) => {
+    const targetOwnerId = resolveProjectOwnerAccountId(id, 'incoming');
+    if (!targetOwnerId) return;
+    mutateAccountDataById(targetOwnerId, (prev) => {
       const target = prev.incomingProjects.find((p) => p.id === id);
       if (!target) return prev;
       const completedItem: ProjectItem = {
@@ -561,7 +959,9 @@ export default function App() {
   };
 
   const handleRestoreProject = (id: string) => {
-    mutateCurrentData((prev) => {
+    const targetOwnerId = resolveProjectOwnerAccountId(id, 'finished');
+    if (!targetOwnerId) return;
+    mutateAccountDataById(targetOwnerId, (prev) => {
       const target = prev.finishedProjects.find((p) => p.id === id);
       if (!target) return prev;
       const {
@@ -581,7 +981,9 @@ export default function App() {
   };
 
   const handleToggleFinishedDeal = (id: string) => {
-    mutateCurrentData((prev) => ({
+    const targetOwnerId = resolveProjectOwnerAccountId(id, 'finished');
+    if (!targetOwnerId) return;
+    mutateAccountDataById(targetOwnerId, (prev) => ({
       ...prev,
       finishedProjects: prev.finishedProjects.map((item) => {
         if (item.id !== id) return item;
@@ -596,7 +998,9 @@ export default function App() {
   };
 
   const handleDeleteProject = (id: string, list: 'incoming' | 'finished') => {
-    mutateCurrentData((prev) => ({
+    const targetOwnerId = resolveProjectOwnerAccountId(id, list);
+    if (!targetOwnerId) return;
+    mutateAccountDataById(targetOwnerId, (prev) => ({
       ...prev,
       incomingProjects:
         list === 'incoming'
@@ -607,6 +1011,47 @@ export default function App() {
           ? prev.finishedProjects.filter((p) => p.id !== id)
           : prev.finishedProjects,
     }));
+  };
+
+  const handleNotifyMember = async (params: {
+    project: ProjectItem;
+    sectionName: string;
+  }) => {
+    if (!currentAccount || !isAdmin) return;
+    const meta = projectMetaById.get(params.project.id);
+    const targetUserId = meta?.ownerAccountId ?? currentAccount.id;
+    const targetColor = meta?.ownerThemeColor ?? accentColor;
+    const recipientLabel = meta?.ownerLabel ?? formatMemberShortLabel(currentAccount.data.profile);
+    const baseTitle = formatProjectTitle(params.project);
+
+    setActiveWarningPreview({
+      sectionName: params.sectionName,
+      projectTitle: baseTitle,
+      accentColor: targetColor,
+      recipientLabel,
+    });
+
+    if (targetUserId !== currentAccount.id) {
+      const res = await sendDeadlineWarning({
+        supabaseMode,
+        targetUserId,
+        senderName: formatMemberShortLabel(currentAccount.data.profile),
+        projectId: params.project.id,
+        projectTitle: baseTitle,
+        sectionName: params.sectionName,
+        accentColor: targetColor,
+      });
+      if (!res.ok) {
+        setSyncError(`Gagal mengirim peringatan: ${res.error}`);
+      }
+    }
+  };
+
+  const handleAcknowledgeIncomingWarning = async () => {
+    if (!incomingWarning) return;
+    const id = incomingWarning.id;
+    setIncomingWarning(null);
+    await acknowledgeDeadlineWarning(supabaseMode, id);
   };
 
   if (isAuthLoading) {
@@ -702,7 +1147,8 @@ export default function App() {
         />
       ) : activeView === 'reminders' ? (
         <RemindersPage
-          reminders={data.reminders ?? []}
+          reminders={effectiveReminders}
+          isAdmin={Boolean(isAdmin)}
           onBack={() => setActiveView('dashboard')}
           onOpenMenu={() => setIsSidebarOpen(true)}
           onAddReminder={handleAddReminder}
@@ -714,8 +1160,8 @@ export default function App() {
           {/* 1. HEADER */}
           <DashboardHeader
             profile={effectiveProfile}
-            incomingProjects={data.incomingProjects}
-            customHolidays={data.customHolidays}
+            incomingProjects={displayIncomingProjects}
+            customHolidays={effectiveCustomHolidays}
             isMenuOpen={isSidebarOpen}
             onToggleMenu={() => setIsSidebarOpen((prev) => !prev)}
           />
@@ -725,18 +1171,29 @@ export default function App() {
             useAutoSchedule={data.useAutoRunningText}
             customMessages={data.runningTexts}
             dailyMessages={data.dailyMessages}
-            customHolidays={data.customHolidays}
+            customHolidays={effectiveCustomHolidays}
             onEditRunningText={() => setCustomizerTab('marquee')}
           />
 
           {/* 3. PROJECT SECTIONS */}
           <ProjectWorkspace
-            incomingProjects={data.incomingProjects}
-            finishedProjects={data.finishedProjects}
-            customHolidays={data.customHolidays}
+            incomingProjects={displayIncomingProjects}
+            finishedProjects={displayFinishedProjects}
+            customHolidays={effectiveCustomHolidays}
             synologyUrl={globalSettings.synologyUrl}
             salesList={globalSettings.salesList}
             profileFirstName={data.profile.name.trim().split(/\s+/)[0] || 'Anda'}
+            isAdmin={Boolean(isAdmin)}
+            isWholeView={isWholeView}
+            viewingMemberLabel={
+              selectedMemberAccount
+                ? formatMemberShortLabel(selectedMemberAccount.data.profile)
+                : undefined
+            }
+            viewingMemberColor={selectedMemberAccount?.data.profile.themeColor}
+            onClearViewingMember={() => setSelectedMemberId(null)}
+            getProjectMeta={(proj) => projectMetaById.get(proj.id)}
+            onNotifyMember={isAdmin ? handleNotifyMember : undefined}
             onAddIncomingProject={handleAddIncomingProject}
             onUpdateIncomingProject={handleUpdateIncomingProject}
             onCompleteProject={handleCompleteProject}
@@ -748,7 +1205,15 @@ export default function App() {
       )}
 
       {/* 4. BOTTOM TOOLBAR (40px height) */}
-      <BottomToolbar />
+      <BottomToolbar
+        isAdmin={Boolean(isAdmin)}
+        members={footerMembers}
+        selectedMemberId={selectedMemberId}
+        onSelectMember={(memberId) => {
+          setSelectedMemberId(memberId);
+          setActiveView('dashboard');
+        }}
+      />
 
       {/* Responsive Right Side Bar */}
       <AppSidebar
@@ -767,7 +1232,7 @@ export default function App() {
         }
         onLogout={handleLogout}
         accentColor={accentColor}
-        onChangeAccentColor={setAccentColor}
+        onChangeAccentColor={handleChangeAccentColor}
         isDark={isDark}
         onToggleDark={() => setIsDark((prev) => !prev)}
       />
@@ -776,6 +1241,29 @@ export default function App() {
       {isVerificationModalOpen && currentAccount.role === 'admin' && (
         <MemberVerificationModal
           onClose={() => setIsVerificationModalOpen(false)}
+        />
+      )}
+
+      {/* Admin Immediate Preview / Confirmation PERINGATAN! Pop-up */}
+      {activeWarningPreview && (
+        <DeadlineWarningModal
+          sectionName={activeWarningPreview.sectionName}
+          projectTitle={activeWarningPreview.projectTitle}
+          accentColor={activeWarningPreview.accentColor}
+          recipientLabel={activeWarningPreview.recipientLabel}
+          isPreview={true}
+          onDismiss={() => setActiveWarningPreview(null)}
+        />
+      )}
+
+      {/* Anggota Real-Time PERINGATAN! Deadline Warning Pop-up */}
+      {!activeWarningPreview && incomingWarning && (
+        <DeadlineWarningModal
+          sectionName={incomingWarning.sectionName}
+          projectTitle={incomingWarning.projectTitle}
+          accentColor={incomingWarning.accentColor}
+          senderName={incomingWarning.senderName}
+          onDismiss={() => void handleAcknowledgeIncomingWarning()}
         />
       )}
 
@@ -793,6 +1281,9 @@ export default function App() {
         <CustomizerModal
           initialTab={customizerTab}
           data={data}
+          isAdmin={Boolean(isAdmin)}
+          globalHolidays={globalSettings.globalHolidays}
+          onSaveGlobalHolidays={handleSaveGlobalHolidays}
           onSave={(updated) => mutateCurrentData(() => updated)}
           onClose={() => setCustomizerTab(null)}
         />

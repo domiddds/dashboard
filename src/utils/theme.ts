@@ -67,3 +67,14 @@ export function applyTemplateAccent(hex: string, isDark: boolean): void {
   root.style.setProperty('--theme-accent-soft', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${softAlpha})`);
   root.style.setProperty('--theme-accent-border', `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${borderAlpha})`);
 }
+
+export function getContrastTextForHex(hex: string): string {
+  const rgb = hexToRgb(hex) ?? { r: 37, g: 99, b: 235 };
+  const luminance = getRelativeLuminance(rgb.r, rgb.g, rgb.b);
+  return luminance > 0.24 ? '#0F172A' : '#FFFFFF';
+}
+
+export function getSoftTintForHex(hex: string, alpha = 0.14): string {
+  const rgb = hexToRgb(hex) ?? { r: 37, g: 99, b: 235 };
+  return `rgba(${rgb.r}, ${rgb.g}, ${rgb.b}, ${alpha})`;
+}

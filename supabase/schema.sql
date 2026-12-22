@@ -213,6 +213,57 @@ create policy "Only admins can delete OTP requests"
 grant select, delete on public.member_otp_requests to authenticated;
 grant all on public.member_otp_requests to service_role;
 
+-- 5. Shared Admin settings & live member theme colors
+alter table public.workspace_settings
+  add column if not exists global_reminders jsonb not null default '[]'::jsonb,
+  add column if not exists global_holidays jsonb not null default '[]'::jsonb;
+
+alter table public.user_profiles
+  add column if not exists theme_color text not null default '#2563EB';
+
+-- 6. Real-time Admin -> Anggota deadline warning notifications
+create table if not exists public.deadline_warnings (
+  id uuid primary key default gen_random_uuid(),
+  target_user_id uuid not null references public.user_profiles (id) on delete cascade,
+  sender_name text not null,
+  project_id text not null,
+  project_title text not null,
+  section_name text not null,
+  accent_color text not null default '#2563EB',
+  acknowledged boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+alter table public.deadline_warnings enable row level security;
+
+drop policy if exists "Admins can insert deadline warnings" on public.deadline_warnings;
+create policy "Admins can insert deadline warnings"
+  on public.deadline_warnings
+  for insert
+  with check (public.is_admin());
+
+drop policy if exists "Target user or admin can read deadline warnings" on public.deadline_warnings;
+create policy "Target user or admin can read deadline warnings"
+  on public.deadline_warnings
+  for select
+  using (auth.uid() = target_user_id or public.is_admin());
+
+drop policy if exists "Target user or admin can acknowledge deadline warnings" on public.deadline_warnings;
+create policy "Target user or admin can acknowledge deadline warnings"
+  on public.deadline_warnings
+  for update
+  using (auth.uid() = target_user_id or public.is_admin())
+  with check (auth.uid() = target_user_id or public.is_admin());
+
+drop policy if exists "Admins can delete deadline warnings" on public.deadline_warnings;
+create policy "Admins can delete deadline warnings"
+  on public.deadline_warnings
+  for delete
+  using (public.is_admin());
+
+grant select, insert, update, delete on public.deadline_warnings to authenticated;
+grant all on public.deadline_warnings to service_role;
+
 -- Reload Supabase Data API (PostgREST) schema cache immediately
 notify pgrst, 'reload schema';
 

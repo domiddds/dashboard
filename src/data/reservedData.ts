@@ -8,6 +8,9 @@ export interface ProfileConfig {
   synologyUrl?: string;
   salesList?: string;
   themeColor?: string;
+  loginLogoUrl?: string;
+  ringtoneUrl?: string;
+  ringtoneName?: string;
 }
 
 export interface OngoingWorkflowItem {

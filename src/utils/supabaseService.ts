@@ -19,6 +19,7 @@ export interface GlobalWorkspaceSettings {
   companyName: string;
   salesList: string;
   synologyUrl: string;
+  loginLogoUrl?: string;
   globalReminders: ReminderItem[];
   globalHolidays: CustomHoliday[];
   broadcastMessage?: BroadcastMessage | null;
@@ -29,6 +30,7 @@ interface DbWorkspaceSettingsRow {
   company_name: string | null;
   sales_list: string | null;
   synology_url: string | null;
+  login_logo_url?: string | null;
   global_reminders?: unknown;
   global_holidays?: unknown;
   broadcast_message?: unknown;
@@ -42,6 +44,8 @@ interface DbUserProfileRow {
   job_title: string | null;
   avatar_url: string | null;
   theme_color?: string | null;
+  ringtone_url?: string | null;
+  ringtone_name?: string | null;
   last_seen_at?: string | null;
   created_at: string;
 }
@@ -84,6 +88,7 @@ function getDefaultGlobalSettings(): GlobalWorkspaceSettings {
     companyName: DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
     synologyUrl: SYNOLOGY_DRIVE_URL,
+    loginLogoUrl: '',
     globalReminders: [],
     globalHolidays: [],
     broadcastMessage: null,
@@ -111,6 +116,7 @@ function mapGlobalSettingsRow(row: DbWorkspaceSettingsRow | null): GlobalWorkspa
     companyName: row.company_name?.trim() || DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: row.sales_list ?? '',
     synologyUrl: row.synology_url?.trim() || SYNOLOGY_DRIVE_URL,
+    loginLogoUrl: typeof row.login_logo_url === 'string' ? row.login_logo_url : '',
     globalReminders: normalizeGlobalReminders(row.global_reminders),
     globalHolidays: normalizeGlobalHolidays(row.global_holidays),
     broadcastMessage: normalizeBroadcastMessage(row.broadcast_message),
@@ -144,6 +150,9 @@ function mapRowToDashboardData(
       avatarUrl: profileRow.avatar_url ?? '',
       synologyUrl: globalSettings.synologyUrl,
       salesList: globalSettings.salesList,
+      loginLogoUrl: globalSettings.loginLogoUrl ?? '',
+      ringtoneUrl: typeof profileRow.ringtone_url === 'string' ? profileRow.ringtone_url : '',
+      ringtoneName: typeof profileRow.ringtone_name === 'string' ? profileRow.ringtone_name : '',
       themeColor:
         typeof profileRow.theme_color === 'string' &&
         /^#[0-9a-fA-F]{6}$/.test(profileRow.theme_color.trim())
@@ -163,6 +172,16 @@ function mapRowToDashboardData(
 
 export async function fetchGlobalWorkspaceSettings(): Promise<GlobalWorkspaceSettings> {
   if (!supabase) return getDefaultGlobalSettings();
+  const withLogo = await supabase
+    .from('workspace_settings')
+    .select('id, company_name, sales_list, synology_url, login_logo_url, global_reminders, global_holidays, broadcast_message')
+    .eq('id', 'global')
+    .maybeSingle();
+
+  if (!withLogo.error) {
+    return mapGlobalSettingsRow(withLogo.data as DbWorkspaceSettingsRow | null);
+  }
+
   const full = await supabase
     .from('workspace_settings')
     .select('id, company_name, sales_list, synology_url, global_reminders, global_holidays, broadcast_message')
@@ -206,6 +225,7 @@ export async function updateGlobalWorkspaceSettings(
   if (updates.companyName !== undefined) payload.company_name = updates.companyName.trim();
   if (updates.salesList !== undefined) payload.sales_list = updates.salesList;
   if (updates.synologyUrl !== undefined) payload.synology_url = updates.synologyUrl.trim();
+  if (updates.loginLogoUrl !== undefined) payload.login_logo_url = updates.loginLogoUrl;
   if (updates.globalReminders !== undefined) payload.global_reminders = updates.globalReminders;
   if (updates.globalHolidays !== undefined) payload.global_holidays = updates.globalHolidays;
   if (updates.broadcastMessage !== undefined) payload.broadcast_message = updates.broadcastMessage;
@@ -215,6 +235,12 @@ export async function updateGlobalWorkspaceSettings(
     .upsert(payload, { onConflict: 'id' });
 
   if (error) {
+    if (/login_logo_url/i.test(error.message)) {
+      return {
+        ok: false,
+        error: 'Kolom login_logo_url belum ada di database. Jalankan SQL migrasi terbaru di Supabase SQL Editor.',
+      };
+    }
     return { ok: false, error: error.message || 'Gagal menyimpan pengaturan perusahaan.' };
   }
   return { ok: true };
@@ -252,8 +278,17 @@ export async function loadSupabaseAccountsForUser(authUser: {
   // Read accessible profiles (own row for Anggota, all rows for Admin via RLS)
   let { data: profileRows, error: profileErr } = await supabase
     .from('user_profiles')
-    .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
+    .select('id, email, role, full_name, job_title, avatar_url, theme_color, ringtone_url, ringtone_name, created_at')
     .order('created_at', { ascending: true });
+
+  if (profileErr && /ringtone_url|ringtone_name/i.test(profileErr.message)) {
+    const midRes = await supabase
+      .from('user_profiles')
+      .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
+      .order('created_at', { ascending: true });
+    profileRows = midRes.data as typeof profileRows;
+    profileErr = midRes.error;
+  }
 
   if (profileErr && /theme_color/i.test(profileErr.message)) {
     const legacyRes = await supabase
@@ -301,8 +336,16 @@ export async function loadSupabaseAccountsForUser(authUser: {
 
     let retry = await supabase
       .from('user_profiles')
-      .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
+      .select('id, email, role, full_name, job_title, avatar_url, theme_color, ringtone_url, ringtone_name, created_at')
       .order('created_at', { ascending: true });
+
+    if (retry.error && /ringtone_url|ringtone_name/i.test(retry.error.message)) {
+      const midRetry = await supabase
+        .from('user_profiles')
+        .select('id, email, role, full_name, job_title, avatar_url, theme_color, created_at')
+        .order('created_at', { ascending: true });
+      retry = midRetry as typeof retry;
+    }
 
     if (retry.error && /theme_color/i.test(retry.error.message)) {
       const legacyRetry = await supabase
@@ -523,6 +566,9 @@ export async function supabaseUpdateAccountDetails(params: {
     if (params.profile.synologyUrl !== undefined) {
       globalUpdates.synologyUrl = params.profile.synologyUrl;
     }
+    if (params.profile.loginLogoUrl !== undefined) {
+      globalUpdates.loginLogoUrl = params.profile.loginLogoUrl;
+    }
     if (Object.keys(globalUpdates).length > 0) {
       const globalRes = await updateGlobalWorkspaceSettings(globalUpdates);
       if (!globalRes.ok) return globalRes;
@@ -588,6 +634,8 @@ export async function supabaseUpdateAccountDetails(params: {
     if (params.profile.name !== undefined) profilePayload.full_name = params.profile.name.trim();
     if (params.profile.role !== undefined) profilePayload.job_title = params.profile.role.trim();
     if (params.profile.avatarUrl !== undefined) profilePayload.avatar_url = params.profile.avatarUrl;
+    if (params.profile.ringtoneUrl !== undefined) profilePayload.ringtone_url = params.profile.ringtoneUrl;
+    if (params.profile.ringtoneName !== undefined) profilePayload.ringtone_name = params.profile.ringtoneName;
 
     if (Object.keys(profilePayload).length > 1) {
       const { error } = await supabase
@@ -595,6 +643,12 @@ export async function supabaseUpdateAccountDetails(params: {
         .update(profilePayload)
         .eq('id', params.accountId);
       if (error) {
+        if (/ringtone_url|ringtone_name/i.test(error.message)) {
+          return {
+            ok: false,
+            error: 'Kolom ringtone belum ada di database. Jalankan SQL migrasi terbaru di Supabase SQL Editor.',
+          };
+        }
         return { ok: false, error: error.message || 'Gagal memperbarui profil.' };
       }
     }

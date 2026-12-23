@@ -202,6 +202,18 @@ export function normalizeReservedData(raw: unknown): DashboardReservedData {
         typeof parsed.profile?.themeColor === 'string' && parsed.profile.themeColor.trim()
           ? parsed.profile.themeColor.trim()
           : undefined,
+      loginLogoUrl:
+        typeof parsed.profile?.loginLogoUrl === 'string'
+          ? parsed.profile.loginLogoUrl
+          : undefined,
+      ringtoneUrl:
+        typeof parsed.profile?.ringtoneUrl === 'string'
+          ? parsed.profile.ringtoneUrl
+          : undefined,
+      ringtoneName:
+        typeof parsed.profile?.ringtoneName === 'string'
+          ? parsed.profile.ringtoneName
+          : undefined,
     },
     ongoing: parsed.ongoing ?? DEFAULT_RESERVED_DATA.ongoing,
     useAutoRunningText: parsed.useAutoRunningText ?? true,
@@ -372,6 +384,7 @@ export function getGlobalWorkspaceSettings(accounts?: UserAccount[]): {
   companyName: string;
   salesList: string;
   synologyUrl: string;
+  loginLogoUrl: string;
   globalReminders: DashboardReservedData['reminders'];
   globalHolidays: DashboardReservedData['customHolidays'];
 } {
@@ -383,6 +396,7 @@ export function getGlobalWorkspaceSettings(accounts?: UserAccount[]): {
       DEFAULT_RESERVED_DATA.profile.companyName,
     salesList: adminAcc?.data.profile.salesList ?? '',
     synologyUrl: adminAcc?.data.profile.synologyUrl?.trim() || SYNOLOGY_DRIVE_URL,
+    loginLogoUrl: adminAcc?.data.profile.loginLogoUrl ?? '',
     globalReminders: (adminAcc?.data.reminders ?? []).filter((r) => r.isGlobal !== false).map((r) => ({
       ...r,
       isGlobal: true,
@@ -557,11 +571,17 @@ export function updateAccountDetails(params: {
         nextProfile.salesList = params.profile.salesList;
         if (target.role === 'admin') broadcastGlobal = true;
       }
+      if (params.profile.loginLogoUrl !== undefined) {
+        nextProfile.loginLogoUrl = params.profile.loginLogoUrl;
+        if (target.role === 'admin') broadcastGlobal = true;
+      }
     }
     if (params.profile.name !== undefined) nextProfile.name = params.profile.name;
     if (params.profile.role !== undefined) nextProfile.role = params.profile.role;
     if (params.profile.avatarUrl !== undefined) nextProfile.avatarUrl = params.profile.avatarUrl;
     if (params.profile.themeColor !== undefined) nextProfile.themeColor = params.profile.themeColor;
+    if (params.profile.ringtoneUrl !== undefined) nextProfile.ringtoneUrl = params.profile.ringtoneUrl;
+    if (params.profile.ringtoneName !== undefined) nextProfile.ringtoneName = params.profile.ringtoneName;
   }
 
   const updatedAccount: UserAccount = {
@@ -588,6 +608,7 @@ export function updateAccountDetails(params: {
             companyName: nextProfile.companyName,
             salesList: nextProfile.salesList,
             synologyUrl: nextProfile.synologyUrl,
+            loginLogoUrl: nextProfile.loginLogoUrl,
           },
         },
       };

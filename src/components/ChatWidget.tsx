@@ -257,11 +257,12 @@ export function ChatWidget({
                   setSendError('');
                 }}
                 aria-label="Kembali ke daftar pesan"
-                className="h-8 px-2 rounded-lg hover:bg-black/15 inline-flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0"
+                title="Kembali (Esc)"
+                className="h-8 w-8 px-0 lg:w-auto lg:px-2 rounded-lg hover:bg-black/15 inline-flex items-center justify-center gap-1 text-xs font-semibold cursor-pointer shrink-0"
                 style={{ color: 'var(--theme-accent-contrast)' }}
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>Kembali</span>
+                <span className="hidden lg:inline">Kembali</span>
               </button>
               <div className="flex items-center gap-2 min-w-0">
                 <UserAvatar
@@ -277,16 +278,16 @@ export function ChatWidget({
             </>
           ) : (
             <>
-              {/* Phone & Tablet top-left Kembali button to close full-screen chat page */}
+              {/* Phone & Tablet top-left icon-only back button to close full-screen chat page */}
               <button
                 type="button"
                 onClick={onClose}
                 aria-label="Kembali ke halaman sebelumnya"
-                className="lg:hidden h-8 px-2 rounded-lg hover:bg-black/15 inline-flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0"
+                title="Kembali (Esc)"
+                className="lg:hidden h-8 w-8 rounded-lg hover:bg-black/15 inline-flex items-center justify-center text-xs font-semibold cursor-pointer shrink-0"
                 style={{ color: 'var(--theme-accent-contrast)' }}
               >
                 <ArrowLeft className="w-4 h-4" />
-                <span>Kembali</span>
               </button>
               <MessageCircle className="hidden lg:block w-4 h-4 shrink-0" />
               <h2 className="font-display text-sm font-bold tracking-wide truncate">

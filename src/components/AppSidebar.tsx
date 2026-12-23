@@ -14,6 +14,7 @@ import {
 import type { ProfileConfig } from '../data/reservedData';
 import type { AccountRole } from '../utils/authStore';
 import { formatCompanyNameLines, formatFullNameLines } from '../utils/profileFormat';
+import { PWAInstallButton } from './PWAInstallButton';
 
 export type ActivePageView = 'dashboard' | 'report' | 'account' | 'reminders';
 
@@ -409,6 +410,8 @@ export function AppSidebar({
                 />
                 <span className="leading-tight break-words">Pengingat</span>
               </button>
+
+              <PWAInstallButton />
 
               <button
                 type="button"

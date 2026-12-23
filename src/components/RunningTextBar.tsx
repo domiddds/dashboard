@@ -4,6 +4,7 @@ import type { BroadcastMessage } from '../data/reservedData';
 import { isBroadcastActive } from '../utils/broadcastStore';
 import {
   getScheduledRunningTextSegments,
+  parseAngleBracketHighlights,
   type CustomHoliday,
   type RunningTextSegment,
 } from '../utils/runningTextSchedule';
@@ -54,7 +55,10 @@ export function RunningTextBar({
   const displaySegments: RunningTextSegment[] = [];
 
   if (broadcastActive && broadcastMessage) {
-    displaySegments.push({ text: broadcastMessage.text, highlight: true });
+    const parsedBroadcast = /<[^<>]+>/.test(broadcastMessage.text)
+      ? parseAngleBracketHighlights(broadcastMessage.text)
+      : [{ text: broadcastMessage.text, highlight: true }];
+    displaySegments.push(...parsedBroadcast);
   } else {
     if (useAutoSchedule || customMessages.length === 0) {
       displaySegments.push(...scheduledSegments);
@@ -64,7 +68,9 @@ export function RunningTextBar({
       if (displaySegments.length > 0) {
         displaySegments.push({ text: '   •   ' });
       }
-      displaySegments.push({ text: customMessages.join('   •   ') });
+      displaySegments.push(
+        ...parseAngleBracketHighlights(customMessages.join('   •   '))
+      );
     }
   }
 

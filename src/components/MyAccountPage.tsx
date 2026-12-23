@@ -1,16 +1,21 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Camera,
   CheckCircle2,
   Eye,
   EyeOff,
+  ImagePlus,
   KeyRound,
   Mail,
   Menu,
+  Music,
+  Play,
   Save,
   ShieldCheck,
+  Square,
   Trash2,
+  Upload,
   User,
   X,
 } from 'lucide-react';
@@ -51,6 +56,10 @@ export function MyAccountPage({
   const isAdmin = currentAccount.role === 'admin';
   const [profile, setProfile] = useState<ProfileConfig>(currentAccount.data.profile);
   const [avatarError, setAvatarError] = useState(false);
+  const [logoError, setLogoError] = useState(false);
+  const [ringtoneError, setRingtoneError] = useState('');
+  const [isPlayingPreview, setIsPlayingPreview] = useState(false);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
 
   const [profileStatus, setProfileStatus] = useState<{
     type: 'success' | 'error';
@@ -83,10 +92,28 @@ export function MyAccountPage({
     message: string;
   } | null>(null);
 
+  const stopPreviewAudio = () => {
+    const audio = previewAudioRef.current;
+    if (audio) {
+      audio.pause();
+      audio.currentTime = 0;
+      previewAudioRef.current = null;
+    }
+    setIsPlayingPreview(false);
+  };
+
   useEffect(() => {
     setProfile(currentAccount.data.profile);
     setAvatarError(false);
+    setLogoError(false);
+    stopPreviewAudio();
   }, [currentAccount.data.profile]);
+
+  useEffect(() => {
+    return () => {
+      stopPreviewAudio();
+    };
+  }, []);
 
   useEffect(() => {
     setNewEmail(currentAccount.email);
@@ -95,6 +122,18 @@ export function MyAccountPage({
   useEffect(() => {
     setIsPasswordUnlocked(isAdmin);
   }, [isAdmin]);
+
+  useEffect(() => {
+    if (!showVerifyPopup) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setShowVerifyPopup(false);
+      }
+    };
+    document.addEventListener('keydown', handleEsc, true);
+    return () => document.removeEventListener('keydown', handleEsc, true);
+  }, [showVerifyPopup]);
 
   useEffect(() => {
     if (!showVerifyPopup || !otpExpiresAt) return;
@@ -153,6 +192,111 @@ export function MyAccountPage({
     reader.readAsDataURL(file);
   };
 
+  const handleLogoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) return;
+
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 320;
+        const scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, width, height);
+          setProfile((prev) => ({
+            ...prev,
+            loginLogoUrl: canvas.toDataURL('image/png'),
+          }));
+        } else {
+          setProfile((prev) => ({ ...prev, loginLogoUrl: result }));
+        }
+        setLogoError(false);
+      };
+      img.onerror = () => {
+        setProfile((prev) => ({ ...prev, loginLogoUrl: result }));
+        setLogoError(false);
+      };
+      img.src = result;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleRingtoneUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    setRingtoneError('');
+    if (!file) return;
+
+    const isMp3 =
+      file.type === 'audio/mpeg' ||
+      file.type === 'audio/mp3' ||
+      /\.mp3$/i.test(file.name);
+    if (!isMp3) {
+      setRingtoneError('Format file harus berupa MP3 (.mp3).');
+      return;
+    }
+
+    const maxBytes = 1.5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      setRingtoneError('Ukuran file MP3 maksimal 1,5 MB agar sinkronisasi server tetap cepat.');
+      return;
+    }
+
+    stopPreviewAudio();
+    const reader = new FileReader();
+    reader.onload = () => {
+      const result = typeof reader.result === 'string' ? reader.result : '';
+      if (!result) {
+        setRingtoneError('Gagal membaca file MP3.');
+        return;
+      }
+      setProfile((prev) => ({
+        ...prev,
+        ringtoneUrl: result,
+        ringtoneName: file.name,
+      }));
+    };
+    reader.onerror = () => {
+      setRingtoneError('Gagal membaca file MP3.');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleTogglePreviewRingtone = () => {
+    if (isPlayingPreview) {
+      stopPreviewAudio();
+      return;
+    }
+    const src = profile.ringtoneUrl?.trim();
+    if (!src) return;
+    setRingtoneError('');
+    const audio = new Audio(src);
+    audio.onended = () => {
+      setIsPlayingPreview(false);
+      previewAudioRef.current = null;
+    };
+    previewAudioRef.current = audio;
+    audio
+      .play()
+      .then(() => setIsPlayingPreview(true))
+      .catch(() => {
+        setRingtoneError('Gagal memutar audio. Pastikan file MP3 valid.');
+        previewAudioRef.current = null;
+        setIsPlayingPreview(false);
+      });
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     setProfileStatus(null);
@@ -167,11 +311,14 @@ export function MyAccountPage({
         name: profile.name.trim(),
         role: profile.role.trim(),
         avatarUrl: profile.avatarUrl,
+        ringtoneUrl: profile.ringtoneUrl ?? '',
+        ringtoneName: profile.ringtoneName ?? '',
         ...(isAdmin
           ? {
               companyName: profile.companyName.trim(),
               synologyUrl: profile.synologyUrl?.trim() ?? '',
               salesList: profile.salesList ?? '',
+              loginLogoUrl: profile.loginLogoUrl ?? '',
             }
           : {}),
       },
@@ -358,10 +505,11 @@ export function MyAccountPage({
             type="button"
             onClick={onBack}
             aria-label="Kembali ke Dashboard"
-            className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+            title="Kembali (Esc)"
+            className="h-8 w-8 px-0 lg:w-auto lg:px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Kembali</span>
+            <span className="hidden lg:inline">Kembali</span>
           </button>
           <div className="min-w-0">
             <h1 className="font-display text-sm md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
@@ -529,8 +677,142 @@ export function MyAccountPage({
                       className="h-9 w-full px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950 text-xs text-slate-900 dark:text-slate-100"
                     />
                   </div>
+
+                  {/* Admin-only: Logo Halaman Login */}
+                  <div className="md:col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 flex flex-col sm:flex-row sm:items-center gap-3">
+                    <div className="w-24 h-16 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 flex items-center justify-center p-1.5 shrink-0 mx-auto sm:mx-0">
+                      {profile.loginLogoUrl && !logoError ? (
+                        <img
+                          src={profile.loginLogoUrl}
+                          alt="Logo halaman login"
+                          onError={() => setLogoError(true)}
+                          className="max-w-full max-h-full object-contain"
+                        />
+                      ) : (
+                        <ImagePlus className="w-5 h-5 text-slate-400" />
+                      )}
+                    </div>
+                    <div className="flex-1 min-w-0 text-center sm:text-left space-y-1.5">
+                      <div>
+                        <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                          Logo Halaman Login
+                        </div>
+                        <p className="text-[10.5px] text-slate-500 dark:text-slate-400">
+                          Tampil di halaman masuk untuk semua pengguna (PNG transparan disarankan).
+                        </p>
+                      </div>
+                      <div className="flex items-center justify-center sm:justify-start gap-2 flex-wrap">
+                        <label className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                          <Upload className="w-3.5 h-3.5" style={{ color: 'var(--theme-accent-text)' }} />
+                          <span>{profile.loginLogoUrl ? 'Ganti Logo' : 'Unggah Logo'}</span>
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/svg+xml"
+                            onChange={handleLogoUpload}
+                            className="hidden"
+                          />
+                        </label>
+                        {profile.loginLogoUrl && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setProfile((prev) => ({ ...prev, loginLogoUrl: '' }));
+                              setLogoError(false);
+                            }}
+                            className="h-8 px-2.5 rounded-md border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 text-xs font-medium cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>Hapus</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
                 </>
               )}
+
+              {/* All Users (Admin & Anggota): Nada Dering Pengingat (MP3) */}
+              <div className="md:col-span-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 space-y-2">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                  <div className="flex items-start gap-2.5 min-w-0">
+                    <div
+                      className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0"
+                      style={{
+                        backgroundColor: 'var(--theme-accent-soft)',
+                        color: 'var(--theme-accent-text)',
+                      }}
+                    >
+                      <Music className="w-4 h-4" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                        Nada Dering Pengingat (MP3)
+                      </div>
+                      <p className="text-[10.5px] text-slate-500 dark:text-slate-400 truncate">
+                        {profile.ringtoneUrl
+                          ? profile.ringtoneName || 'Nada dering kustom (MP3)'
+                          : 'Belum ada nada dering. Unggah file .mp3 (maks. 1,5 MB).'}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 flex-wrap shrink-0">
+                    <label className="h-8 px-3 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer">
+                      <Upload className="w-3.5 h-3.5" style={{ color: 'var(--theme-accent-text)' }} />
+                      <span>{profile.ringtoneUrl ? 'Ganti MP3' : 'Pilih MP3'}</span>
+                      <input
+                        type="file"
+                        accept="audio/mpeg,.mp3"
+                        onChange={handleRingtoneUpload}
+                        className="hidden"
+                      />
+                    </label>
+
+                    {profile.ringtoneUrl && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={handleTogglePreviewRingtone}
+                          className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:bg-slate-100 dark:hover:bg-slate-800 inline-flex items-center gap-1 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer"
+                        >
+                          {isPlayingPreview ? (
+                            <>
+                              <Square className="w-3 h-3 fill-current" style={{ color: 'var(--theme-accent-text)' }} />
+                              <span>Stop</span>
+                            </>
+                          ) : (
+                            <>
+                              <Play className="w-3 h-3 fill-current" style={{ color: 'var(--theme-accent-text)' }} />
+                              <span>Putar</span>
+                            </>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            stopPreviewAudio();
+                            setRingtoneError('');
+                            setProfile((prev) => ({
+                              ...prev,
+                              ringtoneUrl: '',
+                              ringtoneName: '',
+                            }));
+                          }}
+                          className="h-8 px-2.5 rounded-md border border-red-200 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 inline-flex items-center gap-1 text-xs font-medium cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Hapus</span>
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+                {ringtoneError && (
+                  <p className="text-[11px] font-medium text-red-600 dark:text-red-400">
+                    {ringtoneError}
+                  </p>
+                )}
+              </div>
             </div>
 
             {profileStatus && (

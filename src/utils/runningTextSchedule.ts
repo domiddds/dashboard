@@ -25,25 +25,25 @@ export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
   {
     key: 'mon-sat-0800',
     label: 'Senin – Sabtu | 08.00 – 09.00 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. Kerja belum sejam!',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja belum <sejam>!',
     highlightToken: 'sejam',
   },
   {
     key: 'mon-sat-0900',
     label: 'Senin – Sabtu | 09.00 – 10.00 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru sejam!',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru <sejam>!',
     highlightToken: 'sejam',
   },
   {
     key: 'mon-sat-1000',
     label: 'Senin – Kamis, Sabtu | 10.00 – 10.30 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru 2 jam! Ngantuk ngopi!',
+    defaultMessage: 'Yok, yok, Semangat, yok. Kerja baru <2 jam>! Ngantuk ngopi!',
     highlightToken: '2 jam',
   },
   {
     key: 'mon-sat-1030',
     label: 'Senin – Kamis, Sabtu | 10.30 – 12.00 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. Sisa {menit} menit menuju jam makan siang!',
+    defaultMessage: 'Yok, yok, Semangat, yok. Sisa <{menit} menit> menuju jam makan siang!',
     highlightToken: 'menit',
     hasCountdown: true,
   },
@@ -55,7 +55,7 @@ export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
   {
     key: 'fri-1000',
     label: 'Jumat | 10.00 – 11.30 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. Sisa {menit} menit menuju jam makan siang!',
+    defaultMessage: 'Yok, yok, Semangat, yok. Sisa <{menit} menit> menuju jam makan siang!',
     highlightToken: 'menit',
     hasCountdown: true,
   },
@@ -67,7 +67,7 @@ export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
   {
     key: 'mon-sat-1245',
     label: 'Senin – Sabtu | 12.45 – 13.00 WIB',
-    defaultMessage: 'Jam istirahat sisa {menit} menit.',
+    defaultMessage: 'Jam istirahat sisa <{menit} menit>.',
     highlightToken: 'menit',
     hasCountdown: true,
   },
@@ -79,7 +79,7 @@ export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
   {
     key: 'sat-1300',
     label: 'Sabtu | 13.00 – 13.30 WIB',
-    defaultMessage: 'Yok, semangat, yok! Baru juga istirahat! {menit} menit lagi pulang',
+    defaultMessage: 'Yok, semangat, yok! Baru juga istirahat! <{menit} menit> lagi pulang',
     highlightToken: 'menit',
     hasCountdown: true,
   },
@@ -91,19 +91,19 @@ export const DAILY_MESSAGE_SLOTS: DailyMessageSlot[] = [
   {
     key: 'mon-fri-1400',
     label: 'Senin – Jumat | 14.00 – 15.00 WIB',
-    defaultMessage: 'Yok, semangat, yok! Belum ada sejam habis makan!',
+    defaultMessage: 'Yok, semangat, yok! Belum ada <sejam> habis makan!',
     highlightToken: 'sejam',
   },
   {
     key: 'mon-fri-1500',
     label: 'Senin – Jumat | 15.00 – 15.30 WIB',
-    defaultMessage: 'Yok, semangat, yok! Baru juga kerja sejam habis makan!',
+    defaultMessage: 'Yok, semangat, yok! Baru juga kerja <sejam> habis makan!',
     highlightToken: 'sejam',
   },
   {
     key: 'mon-fri-1530',
     label: 'Senin – Jumat | 15.30 – 17.00 WIB',
-    defaultMessage: 'Yok, yok, Semangat, yok. {menit} menit lagi pulang!',
+    defaultMessage: 'Yok, yok, Semangat, yok. <{menit} menit> lagi pulang!',
     highlightToken: 'menit',
     hasCountdown: true,
   },
@@ -292,6 +292,35 @@ function buildSegmentsWithHighlight(
   return segments;
 }
 
+/**
+ * Splits any text containing <...> tokens into plain and theme-highlighted segments.
+ * Strips the < and > delimiters from rendered output.
+ */
+export function parseAngleBracketHighlights(text: string): RunningTextSegment[] {
+  if (!text) return [];
+  const regex = /<([^<>]+)>/g;
+  const segments: RunningTextSegment[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ text: text.slice(lastIndex, match.index) });
+    }
+    const inner = match[1];
+    if (inner) {
+      segments.push({ text: inner, highlight: true });
+    }
+    lastIndex = match.index + match[0].length;
+  }
+
+  if (lastIndex < text.length) {
+    segments.push({ text: text.slice(lastIndex) });
+  }
+
+  return segments.length > 0 ? segments : [{ text }];
+}
+
 function resolveSlotSegments(
   slotKey: string,
   dailyMessages?: Record<string, string>,
@@ -301,20 +330,28 @@ function resolveSlotSegments(
   const rawCustom = dailyMessages?.[slotKey]?.trim();
   const template = rawCustom || slot?.defaultMessage || '';
 
-  if (slot?.hasCountdown && typeof minsLeft === 'number') {
-    const safeMins = Math.max(0, minsLeft);
-    const rendered = template.replace(/\{menit\}/gi, String(safeMins));
-    return buildSegmentsWithHighlight(rendered, `${safeMins} menit`);
+  const rendered =
+    slot?.hasCountdown && typeof minsLeft === 'number'
+      ? template.replace(/\{menit\}/gi, String(Math.max(0, minsLeft)))
+      : template;
+
+  // Prefer custom <...> angle-bracket tags whenever present in the message
+  if (/<[^<>]+>/.test(rendered)) {
+    return parseAngleBracketHighlights(rendered);
   }
 
+  // Fallback for legacy saved messages without angle-bracket tags
+  if (slot?.hasCountdown && typeof minsLeft === 'number') {
+    return buildSegmentsWithHighlight(rendered, `${Math.max(0, minsLeft)} menit`);
+  }
   if (slot?.highlightToken === 'sejam') {
-    return buildSegmentsWithHighlight(template, 'sejam');
+    return buildSegmentsWithHighlight(rendered, 'sejam');
   }
   if (slot?.highlightToken === '2 jam') {
-    return buildSegmentsWithHighlight(template, '2 jam');
+    return buildSegmentsWithHighlight(rendered, '2 jam');
   }
 
-  return [{ text: template }];
+  return [{ text: rendered }];
 }
 
 export function getScheduledRunningTextSegments(

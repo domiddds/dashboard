@@ -10,6 +10,7 @@ import { DeadlineWarningModal } from './components/DeadlineWarningModal';
 import { FullReportView } from './components/FullReportView';
 import { MemberVerificationModal } from './components/MemberVerificationModal';
 import { MyAccountPage } from './components/MyAccountPage';
+import { OfflineIndicator } from './components/OfflineIndicator';
 import { ProjectWorkspace, type ProjectOwnerMeta } from './components/ProjectWorkspace';
 import { ReminderAlarmModal } from './components/ReminderAlarmModal';
 import { RemindersPage } from './components/RemindersPage';
@@ -138,6 +139,7 @@ export default function App() {
       companyName: DEFAULT_RESERVED_DATA.profile.companyName,
       salesList: DEFAULT_RESERVED_DATA.profile.salesList ?? '',
       synologyUrl: SYNOLOGY_DRIVE_URL,
+      loginLogoUrl: '',
       globalReminders: [],
       globalHolidays: [],
     });
@@ -293,7 +295,7 @@ export default function App() {
     [safeAccounts, sessionAccountId]
   );
 
-  // Global settings (company name, sales, synology URL, shared Admin reminders & holidays)
+  // Global settings (company name, sales, synology URL, login logo, shared Admin reminders & holidays)
   const globalSettings = useMemo<GlobalWorkspaceSettings>(() => {
     if (supabaseMode) return remoteGlobalSettings;
     const localGlobal = getGlobalWorkspaceSettings(accounts);
@@ -301,6 +303,7 @@ export default function App() {
       companyName: localGlobal.companyName,
       salesList: localGlobal.salesList,
       synologyUrl: localGlobal.synologyUrl,
+      loginLogoUrl: localGlobal.loginLogoUrl,
       globalReminders: localGlobal.globalReminders ?? [],
       globalHolidays: localGlobal.globalHolidays ?? [],
     };
@@ -630,6 +633,67 @@ export default function App() {
     }
     return null;
   }, [currentAccount, effectiveReminders, nowWibKey]);
+
+  // Global keyboard shortcuts: Tab toggles sidebar, Escape executes "Kembali" on sub-pages
+  useEffect(() => {
+    if (!currentAccount) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase() ?? '';
+      const isTypingTarget =
+        tag === 'INPUT' ||
+        tag === 'TEXTAREA' ||
+        tag === 'SELECT' ||
+        Boolean(target?.isContentEditable);
+
+      const hasBlockingOverlay = Boolean(
+        customizerTab ||
+          isVerificationModalOpen ||
+          isBroadcastModalOpen ||
+          activeAlarmReminder ||
+          activeWarningPreview ||
+          incomingWarning ||
+          isChatOpen
+      );
+
+      if (e.key === 'Tab' && !e.shiftKey) {
+        if (isTypingTarget || hasBlockingOverlay) return;
+        e.preventDefault();
+        setIsSidebarOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented || isSidebarOpen || hasBlockingOverlay) return;
+        if (activeView === 'dashboard') return;
+
+        // Avoid navigating back if an in-page modal or open picker is currently active
+        const openDialog = document.querySelector('[role="dialog"], [role="alertdialog"]');
+        const openPicker = document.querySelector('button[aria-expanded="true"]');
+        if (openDialog || openPicker) return;
+
+        e.preventDefault();
+        setActiveView('dashboard');
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    currentAccount,
+    activeView,
+    isSidebarOpen,
+    customizerTab,
+    isVerificationModalOpen,
+    isBroadcastModalOpen,
+    activeAlarmReminder,
+    activeWarningPreview,
+    incomingWarning,
+    isChatOpen,
+  ]);
 
   const flushSupabaseSave = useCallback(async () => {
     const pending = pendingSaveRef.current;
@@ -1239,10 +1303,12 @@ export default function App() {
         )}
         <AuthScreen
           companyName={globalSettings.companyName}
+          loginLogoUrl={globalSettings.loginLogoUrl}
           onAuthenticated={handleAuthenticated}
           isDark={isDark}
           onToggleDark={() => setIsDark((prev) => !prev)}
         />
+        <OfflineIndicator />
       </div>
     );
   }
@@ -1253,6 +1319,7 @@ export default function App() {
     companyName: globalSettings.companyName,
     salesList: globalSettings.salesList,
     synologyUrl: globalSettings.synologyUrl,
+    loginLogoUrl: globalSettings.loginLogoUrl,
   };
 
   return (
@@ -1443,6 +1510,7 @@ export default function App() {
       {activeAlarmReminder && (
         <ReminderAlarmModal
           reminder={activeAlarmReminder}
+          ringtoneUrl={currentAccount.data.profile.ringtoneUrl}
           onStop={handleStopAlarm}
           onSnooze={handleSnoozeAlarm}
         />
@@ -1460,6 +1528,8 @@ export default function App() {
           onClose={() => setCustomizerTab(null)}
         />
       )}
+
+      <OfflineIndicator />
     </div>
   );
 }

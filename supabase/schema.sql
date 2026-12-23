@@ -332,6 +332,14 @@ exception
   when undefined_object then null;
 end $$;
 
+-- 8. Global login logo (Admin-editable) and per-user MP3 ringtone for Pengingat alarms
+alter table public.workspace_settings
+  add column if not exists login_logo_url text not null default '';
+
+alter table public.user_profiles
+  add column if not exists ringtone_url text not null default '',
+  add column if not exists ringtone_name text not null default '';
+
 -- Reload Supabase Data API (PostgREST) schema cache immediately
 notify pgrst, 'reload schema';
 

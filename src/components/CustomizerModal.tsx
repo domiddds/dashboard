@@ -393,6 +393,9 @@ export function CustomizerModal({
                   >
                     Pesan Harian
                   </h3>
+                  <p className="text-[10px] text-slate-500 dark:text-slate-400 leading-tight mt-0.5">
+                    Gunakan <span className="font-mono-tabular font-semibold">&lt;kata&gt;</span> untuk memberi warna tema (contoh: <span className="font-mono-tabular">&lt;sejam&gt;</span>, <span className="font-mono-tabular">&lt;2 jam&gt;</span>).
+                  </p>
                 </div>
                 <div className="flex-1 min-h-0 overflow-y-auto p-3 space-y-2.5 max-h-[58vh]">
                   {DAILY_MESSAGE_SLOTS.map((slot) => (

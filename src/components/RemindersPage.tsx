@@ -224,10 +224,11 @@ export function RemindersPage({
             type="button"
             onClick={onBack}
             aria-label="Kembali ke Dashboard"
-            className="h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
+            title="Kembali (Esc)"
+            className="h-8 w-8 px-0 lg:w-auto lg:px-2.5 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 inline-flex items-center justify-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Kembali</span>
+            <span className="hidden lg:inline">Kembali</span>
           </button>
           <div className="min-w-0">
             <h1 className="font-display text-sm md:text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">

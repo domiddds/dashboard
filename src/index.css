@@ -87,6 +87,21 @@
   animation: alarm-pulse-blink 0.9s ease-in-out infinite;
 }
 
+@keyframes chat-slide-up {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-chat-slide-up {
+  animation: chat-slide-up 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-marquee-rtl {
     animation: none;
@@ -96,6 +111,9 @@
     animation: none;
   }
   .animate-alarm-blink {
+    animation: none;
+  }
+  .animate-chat-slide-up {
     animation: none;
   }
 }

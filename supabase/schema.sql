@@ -114,10 +114,11 @@ create policy "Users read own data or admin reads all"
   using (auth.uid() = user_id or public.is_admin());
 
 drop policy if exists "Users insert own data" on public.account_dashboard_data;
-create policy "Users insert own data"
+drop policy if exists "Users insert own data or admin inserts all" on public.account_dashboard_data;
+create policy "Users insert own data or admin inserts all"
   on public.account_dashboard_data
   for insert
-  with check (auth.uid() = user_id);
+  with check (auth.uid() = user_id or public.is_admin());
 
 drop policy if exists "Users update own data or admin updates all" on public.account_dashboard_data;
 create policy "Users update own data or admin updates all"

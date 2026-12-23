@@ -1362,6 +1362,9 @@ export default function App() {
           setSelectedMemberId(memberId);
           setActiveView('dashboard');
         }}
+        unreadChatCount={unreadChatCount}
+        isChatOpen={isChatOpen}
+        onToggleChat={() => setIsChatOpen((prev) => !prev)}
       />
 
       {/* Responsive Right Side Bar */}
@@ -1379,8 +1382,6 @@ export default function App() {
             ? () => setIsVerificationModalOpen(true)
             : undefined
         }
-        unreadChatCount={unreadChatCount}
-        onOpenChat={() => setIsChatOpen(true)}
         onLogout={handleLogout}
         accentColor={accentColor}
         onChangeAccentColor={handleChangeAccentColor}

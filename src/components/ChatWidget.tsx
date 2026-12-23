@@ -237,7 +237,7 @@ export function ChatWidget({
     <div
       role="dialog"
       aria-label="Pesan Tim"
-      className="fixed inset-0 z-[75] lg:inset-auto lg:bottom-[40px] lg:right-4 lg:w-[430px] lg:h-[550px] lg:max-h-[calc(100dvh-70px)] lg:rounded-t-2xl lg:border lg:border-b-0 lg:border-slate-200 dark:lg:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden"
+      className="fixed inset-0 z-[75] lg:inset-auto lg:bottom-[40px] lg:left-2 lg:right-auto lg:z-30 lg:w-[430px] lg:h-[550px] lg:max-h-[calc(100dvh-70px)] lg:rounded-t-2xl lg:border lg:border-b-0 lg:border-slate-200 dark:lg:border-slate-700 bg-white dark:bg-slate-900 shadow-2xl flex flex-col overflow-hidden animate-chat-slide-up"
     >
       {/* Header */}
       <header

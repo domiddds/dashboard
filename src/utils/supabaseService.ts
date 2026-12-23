@@ -363,24 +363,41 @@ export async function saveSupabaseDashboardData(
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   if (!supabase) return { ok: false, error: 'Supabase belum dikonfigurasi.' };
 
-  const { error } = await supabase.from('account_dashboard_data').upsert(
-    {
-      user_id: userId,
-      incoming_projects: data.incomingProjects,
-      finished_projects: data.finishedProjects,
-      reminders: data.reminders ?? [],
-      running_texts: data.runningTexts,
-      daily_messages: data.dailyMessages,
-      custom_holidays: data.customHolidays,
-      use_auto_running_text: data.useAutoRunningText,
-      ongoing: data.ongoing,
-      updated_at: new Date().toISOString(),
-    },
-    { onConflict: 'user_id' }
-  );
+  const fields = {
+    incoming_projects: data.incomingProjects,
+    finished_projects: data.finishedProjects,
+    reminders: data.reminders ?? [],
+    running_texts: data.runningTexts,
+    daily_messages: data.dailyMessages,
+    custom_holidays: data.customHolidays,
+    use_auto_running_text: data.useAutoRunningText,
+    ongoing: data.ongoing,
+    updated_at: new Date().toISOString(),
+  };
 
-  if (error) {
-    return { ok: false, error: error.message || 'Gagal menyimpan data ke database.' };
+  // Update first so Admin modifying a member's existing row only hits the UPDATE RLS policy
+  // (Postgres upsert always evaluates the INSERT WITH CHECK policy even on conflict updates).
+  const { data: updatedRows, error: updateErr } = await supabase
+    .from('account_dashboard_data')
+    .update(fields)
+    .eq('user_id', userId)
+    .select('user_id');
+
+  if (updateErr) {
+    return { ok: false, error: updateErr.message || 'Gagal menyimpan data ke database.' };
+  }
+
+  if (Array.isArray(updatedRows) && updatedRows.length > 0) {
+    return { ok: true };
+  }
+
+  // Row doesn't exist yet for this user — insert it once
+  const { error: insertErr } = await supabase
+    .from('account_dashboard_data')
+    .insert({ user_id: userId, ...fields });
+
+  if (insertErr) {
+    return { ok: false, error: insertErr.message || 'Gagal menyimpan data ke database.' };
   }
   return { ok: true };
 }

@@ -614,6 +614,17 @@ export default function App() {
     }
   }, [accentColor]);
 
+  // Keep browser tab title and mobile web app title synced to Nama Perusahaan
+  useEffect(() => {
+    const companyTitle = globalSettings.companyName?.trim();
+    if (!companyTitle) return;
+    document.title = companyTitle;
+    const ogTitle = document.querySelector('meta[property="og:title"]');
+    if (ogTitle) ogTitle.setAttribute('content', companyTitle);
+    const appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+    if (appleTitle) appleTitle.setAttribute('content', companyTitle.slice(0, 16));
+  }, [globalSettings.companyName]);
+
   // Poll WIB wall-clock minute every second so Pengingat alarm triggers promptly at exact scheduled time
   useEffect(() => {
     const id = window.setInterval(() => {

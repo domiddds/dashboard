@@ -205,12 +205,32 @@ export function ProjectWorkspace({
     };
   }, [isFinishedSearchOpen, finishedSearchQuery]);
 
-  const sortProjectsNewestFirst = (projects: ProjectItem[]): ProjectItem[] => {
-    const getIdTimestamp = (id: string): number => {
-      const m = /^prj-(\d+)$/.exec(id.trim());
-      return m ? Number(m[1]) : 0;
-    };
+  const getIdTimestamp = (id: string): number => {
+    const m = /^prj-(\d+)$/.exec(id.trim());
+    return m ? Number(m[1]) : 0;
+  };
 
+  const sortIncomingBySurveyDate = (projects: ProjectItem[]): ProjectItem[] => {
+    return projects
+      .map((item, originalIndex) => ({ item, originalIndex }))
+      .sort((a, b) => {
+        const dateA = parseSurveyDateToUtcMs(a.item.surveyDate);
+        const dateB = parseSurveyDateToUtcMs(b.item.surveyDate);
+        if (dateA !== null && dateB !== null) {
+          if (dateB !== dateA) return dateB - dateA;
+        } else if (dateA !== null) {
+          return -1;
+        } else if (dateB !== null) {
+          return 1;
+        }
+        const tsDiff = getIdTimestamp(b.item.id) - getIdTimestamp(a.item.id);
+        if (tsDiff !== 0) return tsDiff;
+        return a.originalIndex - b.originalIndex;
+      })
+      .map((entry) => entry.item);
+  };
+
+  const sortProjectsNewestFirst = (projects: ProjectItem[]): ProjectItem[] => {
     return projects
       .map((item, originalIndex) => ({ item, originalIndex }))
       .sort((a, b) => {
@@ -271,8 +291,8 @@ export function ProjectWorkspace({
           );
         });
 
-    // Always put newer projects on top in Proyek Masuk
-    return sortProjectsNewestFirst(base);
+    // Always sort Proyek Masuk by Tanggal Survei (newest first)
+    return sortIncomingBySurveyDate(base);
   }, [incomingProjects, searchQuery, isWholeView, getProjectMeta]);
 
   const sortedFinished = useMemo(() => {

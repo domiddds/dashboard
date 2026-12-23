@@ -158,14 +158,8 @@ export function AuthScreen({
                 />
               </div>
             )}
-            <div
-              className="text-[10.5px] font-semibold uppercase tracking-widest leading-none"
-              style={{ color: 'var(--theme-accent-text)' }}
-            >
-              {companyName || 'Workflow Studio Indonesia'}
-            </div>
             <h1 className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100 mt-1 leading-tight">
-              {mode === 'login' ? 'Masuk ke Dashboard' : 'Buat akun'}
+              {mode === 'login' ? (companyName || 'Workflow Studio Indonesia') : 'Buat akun'}
             </h1>
             <p className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 leading-snug">
               {mode === 'login'
@@ -205,7 +199,7 @@ export function AuthScreen({
                     setEmail(e.target.value);
                     if (error) setError('');
                   }}
-                  placeholder="nama@perusahaan.com"
+                  placeholder="Masukkan email"
                   autoComplete="email"
                   className="w-full h-8.5 pl-8 pr-8 text-xs text-center rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-1"
                 />

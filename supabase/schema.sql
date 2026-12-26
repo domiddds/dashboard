@@ -340,6 +340,21 @@ alter table public.user_profiles
   add column if not exists ringtone_url text not null default '',
   add column if not exists ringtone_name text not null default '';
 
+-- 9. Per-user chat message deletion (soft delete for sender / recipient) & Realtime typing/delete support
+alter table public.chat_messages
+  add column if not exists deleted_by_sender_at timestamptz,
+  add column if not exists deleted_by_recipient_at timestamptz;
+
+alter table public.chat_messages replica identity full;
+
+drop policy if exists "Recipients can mark messages read" on public.chat_messages;
+drop policy if exists "Participants can update chat messages" on public.chat_messages;
+create policy "Participants can update chat messages"
+  on public.chat_messages
+  for update
+  using (auth.uid() = sender_id or auth.uid() = recipient_id)
+  with check (auth.uid() = sender_id or auth.uid() = recipient_id);
+
 -- Reload Supabase Data API (PostgREST) schema cache immediately
 notify pgrst, 'reload schema';
 

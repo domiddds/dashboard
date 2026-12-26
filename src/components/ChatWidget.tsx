@@ -6,6 +6,7 @@ import {
   MessageCircle,
   Search,
   Send,
+  Trash2,
   User,
   X,
 } from 'lucide-react';
@@ -22,9 +23,14 @@ interface ChatWidgetProps {
   users: ChatUserEntry[];
   messages: ChatMessage[];
   onlineUserIds: Set<string>;
+  typingUserIds: Set<string>;
+  onTypingChange: (recipientId: string, isTyping: boolean) => void;
   onSendMessage: (
     recipientId: string,
     body: string
+  ) => Promise<{ ok: true } | { ok: false; error: string }>;
+  onDeleteMessage: (
+    msg: ChatMessage
   ) => Promise<{ ok: true } | { ok: false; error: string }>;
   onMarkRead: (otherUserId: string) => void;
   onClose: () => void;
@@ -84,7 +90,10 @@ export function ChatWidget({
   users,
   messages,
   onlineUserIds,
+  typingUserIds,
+  onTypingChange,
   onSendMessage,
+  onDeleteMessage,
   onMarkRead,
   onClose,
 }: ChatWidgetProps) {
@@ -94,10 +103,103 @@ export function ChatWidget({
   const [draft, setDraft] = useState('');
   const [sendError, setSendError] = useState('');
   const [isSending, setIsSending] = useState(false);
+  const [selectedMsgId, setSelectedMsgId] = useState<string | null>(null);
+  const [deletingMsgId, setDeletingMsgId] = useState<string | null>(null);
   const bottomRef = useRef<HTMLDivElement | null>(null);
+  const lastTypingEmitRef = useRef<number>(0);
+  const typingStopTimerRef = useRef<number | null>(null);
+  const typingTargetRef = useRef<string | null>(null);
+  const holdTimerRef = useRef<number | null>(null);
+  const holdStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const holdTriggeredRef = useRef(false);
+  const pointerMovedRef = useRef(false);
+  const lastTapRef = useRef<{ id: string; time: number } | null>(null);
+
+  const clearHoldTimer = () => {
+    if (holdTimerRef.current !== null) {
+      window.clearTimeout(holdTimerRef.current);
+      holdTimerRef.current = null;
+    }
+  };
+
+  const stopTypingForCurrent = () => {
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+      typingStopTimerRef.current = null;
+    }
+    if (typingTargetRef.current) {
+      onTypingChange(typingTargetRef.current, false);
+      typingTargetRef.current = null;
+      lastTypingEmitRef.current = 0;
+    }
+  };
+
+  const handleTypingActivity = (recipientId: string, nextValue: string) => {
+    if (!nextValue.trim()) {
+      stopTypingForCurrent();
+      return;
+    }
+
+    if (typingTargetRef.current && typingTargetRef.current !== recipientId) {
+      onTypingChange(typingTargetRef.current, false);
+      lastTypingEmitRef.current = 0;
+    }
+
+    typingTargetRef.current = recipientId;
+    const now = Date.now();
+    if (now - lastTypingEmitRef.current >= 1200) {
+      onTypingChange(recipientId, true);
+      lastTypingEmitRef.current = now;
+    }
+
+    if (typingStopTimerRef.current !== null) {
+      window.clearTimeout(typingStopTimerRef.current);
+    }
+    typingStopTimerRef.current = window.setTimeout(() => {
+      if (typingTargetRef.current === recipientId) {
+        onTypingChange(recipientId, false);
+        typingTargetRef.current = null;
+        lastTypingEmitRef.current = 0;
+      }
+      typingStopTimerRef.current = null;
+    }, 2500);
+  };
+
+  useEffect(() => {
+    return () => {
+      clearHoldTimer();
+      stopTypingForCurrent();
+    };
+  }, []);
+
+  const switchConversation = (nextUserId: string | null) => {
+    if (nextUserId !== activeUserId) {
+      stopTypingForCurrent();
+      setSelectedMsgId(null);
+      setSendError('');
+    }
+    setActiveUserId(nextUserId);
+  };
 
   const isUserOnline = (user: ChatUserEntry): boolean =>
     onlineUserIds.has(user.id) || isTimestampOnline(user.lastSeenAt);
+
+  const isHiddenForMe = (m: ChatMessage): boolean =>
+    (m.senderId === currentUserId && Boolean(m.deletedBySenderAt)) ||
+    (m.recipientId === currentUserId && Boolean(m.deletedByRecipientAt));
+
+  const isDeletedNoticeForMe = (m: ChatMessage): boolean =>
+    m.recipientId === currentUserId &&
+    Boolean(m.deletedBySenderAt) &&
+    !m.deletedByRecipientAt;
+
+  const getDeletedNoticeText = (m: ChatMessage): string =>
+    `one message was deleted at ${formatChatTime(m.deletedBySenderAt || m.createdAt)}`;
+
+  const visibleMessages = useMemo(
+    () => messages.filter((m) => !isHiddenForMe(m)),
+    [messages, currentUserId]
+  );
 
   // Build last-message & unread summary per conversation partner
   const conversationMeta = useMemo(() => {
@@ -106,7 +208,7 @@ export function ChatWidget({
       { lastMessage: ChatMessage | null; lastTimestamp: number; unreadCount: number }
     >();
 
-    for (const msg of messages) {
+    for (const msg of visibleMessages) {
       const otherId = msg.senderId === currentUserId ? msg.recipientId : msg.senderId;
       if (!otherId || otherId === currentUserId) continue;
       const existing = map.get(otherId) ?? {
@@ -119,14 +221,18 @@ export function ChatWidget({
         existing.lastMessage = msg;
         existing.lastTimestamp = ts;
       }
-      if (msg.recipientId === currentUserId && !msg.readAt) {
+      if (
+        msg.recipientId === currentUserId &&
+        !msg.readAt &&
+        !isDeletedNoticeForMe(msg)
+      ) {
         existing.unreadCount += 1;
       }
       map.set(otherId, existing);
     }
 
     return map;
-  }, [messages, currentUserId]);
+  }, [visibleMessages, currentUserId]);
 
   const sortedFilteredUsers = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -134,10 +240,13 @@ export function ChatWidget({
       ? users
       : users.filter((u) => {
           const meta = conversationMeta.get(u.id);
+          const lastMsg = meta?.lastMessage ?? null;
+          const searchableBody =
+            lastMsg && !isDeletedNoticeForMe(lastMsg) ? lastMsg.body.toLowerCase() : '';
           return (
             u.name.toLowerCase().includes(q) ||
             u.role.toLowerCase().includes(q) ||
-            (meta?.lastMessage?.body ?? '').toLowerCase().includes(q)
+            searchableBody.includes(q)
           );
         });
 
@@ -155,21 +264,23 @@ export function ChatWidget({
       if (tsB !== tsA) return tsB - tsA;
       return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
     });
-  }, [users, searchQuery, sortMode, conversationMeta, onlineUserIds]);
+  }, [users, searchQuery, sortMode, conversationMeta, onlineUserIds, currentUserId]);
 
   const activeUser = useMemo(
     () => (activeUserId ? users.find((u) => u.id === activeUserId) ?? null : null),
     [activeUserId, users]
   );
 
+  const isActiveUserTyping = activeUserId ? typingUserIds.has(activeUserId) : false;
+
   const activeMessages = useMemo(() => {
     if (!activeUserId) return [];
-    return messages.filter(
+    return visibleMessages.filter(
       (m) =>
         (m.senderId === currentUserId && m.recipientId === activeUserId) ||
         (m.senderId === activeUserId && m.recipientId === currentUserId)
     );
-  }, [messages, currentUserId, activeUserId]);
+  }, [visibleMessages, currentUserId, activeUserId]);
 
   const otherUsersForRail = useMemo(
     () =>
@@ -189,39 +300,53 @@ export function ChatWidget({
 
   useEffect(() => {
     if (!activeUserId) return;
-    const hasUnread = messages.some(
-      (m) => m.senderId === activeUserId && m.recipientId === currentUserId && !m.readAt
+    const hasUnread = visibleMessages.some(
+      (m) =>
+        m.senderId === activeUserId &&
+        m.recipientId === currentUserId &&
+        !m.readAt &&
+        !isDeletedNoticeForMe(m)
     );
     if (hasUnread) {
       onMarkRead(activeUserId);
     }
-  }, [activeUserId, messages, currentUserId, onMarkRead]);
+  }, [activeUserId, visibleMessages, currentUserId, onMarkRead]);
 
   useEffect(() => {
     if (activeUserId) {
       bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [activeUserId, activeMessages.length]);
+  }, [activeUserId, activeMessages.length, isActiveUserTyping]);
+
+  useEffect(() => {
+    if (selectedMsgId && !activeMessages.some((m) => m.id === selectedMsgId)) {
+      setSelectedMsgId(null);
+    }
+  }, [activeMessages, selectedMsgId]);
 
   useEffect(() => {
     const handleEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        if (activeUserId) {
-          setActiveUserId(null);
+        if (selectedMsgId) {
+          setSelectedMsgId(null);
+        } else if (activeUserId) {
+          switchConversation(null);
         } else {
+          stopTypingForCurrent();
           onClose();
         }
       }
     };
     document.addEventListener('keydown', handleEsc);
     return () => document.removeEventListener('keydown', handleEsc);
-  }, [activeUserId, onClose]);
+  }, [selectedMsgId, activeUserId, onClose]);
 
   const handleSend = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!activeUserId || isSending) return;
     const cleaned = draft.trim();
     if (!cleaned) return;
+    stopTypingForCurrent();
     setSendError('');
     setIsSending(true);
     const res = await onSendMessage(activeUserId, cleaned);
@@ -231,6 +356,77 @@ export function ChatWidget({
       return;
     }
     setDraft('');
+  };
+
+  const handleDeleteSelected = async (msg: ChatMessage) => {
+    if (deletingMsgId) return;
+    setSendError('');
+    setDeletingMsgId(msg.id);
+    const res = await onDeleteMessage(msg);
+    setDeletingMsgId(null);
+    if (!res.ok) {
+      setSendError(res.error);
+      return;
+    }
+    setSelectedMsgId(null);
+  };
+
+  const handleBubblePointerDown = (
+    msgId: string,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    clearHoldTimer();
+    holdTriggeredRef.current = false;
+    pointerMovedRef.current = false;
+    holdStartPosRef.current = { x: e.clientX, y: e.clientY };
+
+    holdTimerRef.current = window.setTimeout(() => {
+      holdTriggeredRef.current = true;
+      setSelectedMsgId(msgId);
+      holdTimerRef.current = null;
+    }, 450);
+  };
+
+  const handleBubblePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!holdStartPosRef.current) return;
+    const dx = e.clientX - holdStartPosRef.current.x;
+    const dy = e.clientY - holdStartPosRef.current.y;
+    if (Math.hypot(dx, dy) > 10) {
+      pointerMovedRef.current = true;
+      clearHoldTimer();
+    }
+  };
+
+  const handleBubblePointerUp = (
+    msgId: string,
+    e: React.PointerEvent<HTMLDivElement>
+  ) => {
+    clearHoldTimer();
+    holdStartPosRef.current = null;
+    if (holdTriggeredRef.current || pointerMovedRef.current) {
+      holdTriggeredRef.current = false;
+      pointerMovedRef.current = false;
+      return;
+    }
+    // Touch/pen double-tap detection (mouse uses onDoubleClick)
+    if (e.pointerType !== 'mouse') {
+      const now = Date.now();
+      const last = lastTapRef.current;
+      if (last && last.id === msgId && now - last.time <= 320) {
+        setSelectedMsgId(msgId);
+        lastTapRef.current = null;
+      } else {
+        lastTapRef.current = { id: msgId, time: now };
+      }
+    }
+  };
+
+  const handleBubblePointerCancel = () => {
+    clearHoldTimer();
+    holdStartPosRef.current = null;
+    pointerMovedRef.current = false;
+    holdTriggeredRef.current = false;
   };
 
   return (
@@ -252,10 +448,7 @@ export function ChatWidget({
             <>
               <button
                 type="button"
-                onClick={() => {
-                  setActiveUserId(null);
-                  setSendError('');
-                }}
+                onClick={() => switchConversation(null)}
                 aria-label="Kembali ke daftar pesan"
                 title="Kembali (Esc)"
                 className="h-8 w-8 px-0 lg:w-auto lg:px-2 rounded-lg hover:bg-black/15 inline-flex items-center justify-center gap-1 text-xs font-semibold cursor-pointer shrink-0"
@@ -272,7 +465,13 @@ export function ChatWidget({
                 />
                 <div className="min-w-0 leading-tight">
                   <div className="text-xs font-bold truncate">{activeUser.name}</div>
-                  <div className="text-[10px] opacity-85 truncate">{activeUser.role}</div>
+                  <div className="text-[10px] opacity-90 truncate">
+                    {isActiveUserTyping ? (
+                      <span className="italic font-medium">sedang mengetik...</span>
+                    ) : (
+                      activeUser.role
+                    )}
+                  </div>
                 </div>
               </div>
             </>
@@ -397,24 +596,24 @@ export function ChatWidget({
             ) : (
               sortedFilteredUsers.map((user) => {
                 const online = isUserOnline(user);
+                const isTyping = typingUserIds.has(user.id);
                 const meta = conversationMeta.get(user.id);
                 const lastMsg = meta?.lastMessage ?? null;
                 const unreadCount = meta?.unreadCount ?? 0;
                 const hasUnread = unreadCount > 0;
                 const previewText = lastMsg
-                  ? lastMsg.senderId === currentUserId
-                    ? `Anda: ${lastMsg.body}`
-                    : lastMsg.body
+                  ? isDeletedNoticeForMe(lastMsg)
+                    ? getDeletedNoticeText(lastMsg)
+                    : lastMsg.senderId === currentUserId
+                      ? `Anda: ${lastMsg.body}`
+                      : lastMsg.body
                   : 'Belum ada pesan';
 
                 return (
                   <button
                     key={user.id}
                     type="button"
-                    onClick={() => {
-                      setActiveUserId(user.id);
-                      setSendError('');
-                    }}
+                    onClick={() => switchConversation(user.id)}
                     className="w-full px-3 py-2.5 flex items-center gap-3 text-left hover:bg-slate-50 dark:hover:bg-slate-800/60 transition-colors cursor-pointer"
                   >
                     <UserAvatar user={user} isOnline={online} />
@@ -440,12 +639,14 @@ export function ChatWidget({
                       <div className="mt-0.5 flex items-center justify-between gap-2">
                         <p
                           className={`text-[11px] italic truncate ${
-                            hasUnread
-                              ? 'font-bold text-slate-900 dark:text-slate-100'
-                              : 'font-normal text-slate-500 dark:text-slate-400'
+                            isTyping
+                              ? 'font-medium text-[var(--theme-accent-text)]'
+                              : hasUnread
+                                ? 'font-bold text-slate-900 dark:text-slate-100'
+                                : 'font-normal text-slate-500 dark:text-slate-400'
                           }`}
                         >
-                          {previewText}
+                          {isTyping ? 'sedang mengetik...' : previewText}
                         </p>
                         {hasUnread && (
                           <span
@@ -471,7 +672,14 @@ export function ChatWidget({
         <div className="flex-1 min-h-0 flex">
           {/* Chat Thread & Composer */}
           <div className="flex-1 min-w-0 flex flex-col bg-slate-100 dark:bg-slate-950">
-            <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2">
+            <div
+              className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-2"
+              onClick={(e) => {
+                if (e.target === e.currentTarget && selectedMsgId) {
+                  setSelectedMsgId(null);
+                }
+              }}
+            >
               {activeMessages.length === 0 ? (
                 <div className="h-full flex items-center justify-center text-center text-xs text-slate-500 dark:text-slate-400 px-4">
                   <p>
@@ -485,19 +693,63 @@ export function ChatWidget({
               ) : (
                 activeMessages.map((msg) => {
                   const isMe = msg.senderId === currentUserId;
+                  const isDeletedNotice = isDeletedNoticeForMe(msg);
+                  const isSelected = selectedMsgId === msg.id;
+                  const isDeleting = deletingMsgId === msg.id;
+
                   return (
                     <div
                       key={msg.id}
-                      className={`flex ${isMe ? 'justify-end' : 'justify-start'}`}
+                      className={`flex flex-col ${isMe ? 'items-end' : 'items-start'}`}
                     >
+                      {isSelected && (
+                        <div
+                          className={`mb-1 inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-1.5 py-0.5 shadow-sm ${
+                            isMe ? 'self-end' : 'self-start'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            disabled={isDeleting}
+                            onClick={() => void handleDeleteSelected(msg)}
+                            className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10.5px] font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/60 disabled:opacity-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                            <span>{isDeleting ? 'Menghapus...' : 'Hapus'}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedMsgId(null)}
+                            aria-label="Batal"
+                            title="Batal"
+                            className="p-0.5 rounded text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+
                       <div
-                        className={`max-w-[82%] rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-2xs break-words whitespace-pre-wrap ${
-                          isMe
-                            ? 'rounded-br-sm'
-                            : 'rounded-bl-sm bg-white text-slate-900 border border-slate-200 dark:border-slate-700'
+                        onPointerDown={(e) => handleBubblePointerDown(msg.id, e)}
+                        onPointerMove={handleBubblePointerMove}
+                        onPointerUp={(e) => handleBubblePointerUp(msg.id, e)}
+                        onPointerLeave={handleBubblePointerCancel}
+                        onPointerCancel={handleBubblePointerCancel}
+                        onDoubleClick={() => setSelectedMsgId(msg.id)}
+                        title="Tahan atau ketuk dua kali untuk menghapus"
+                        className={`max-w-[82%] rounded-2xl px-3 py-2 text-xs leading-relaxed shadow-2xs break-words whitespace-pre-wrap select-none touch-manipulation transition-opacity ${
+                          isSelected ? 'ring-2 ring-red-400/70' : ''
+                        } ${
+                          isDeleting ? 'opacity-60' : ''
+                        } ${
+                          isDeletedNotice
+                            ? 'rounded-bl-sm bg-white/80 dark:bg-slate-900/70 text-slate-500 dark:text-slate-400 border border-dashed border-slate-300 dark:border-slate-700 italic'
+                            : isMe
+                              ? 'rounded-br-sm'
+                              : 'rounded-bl-sm bg-white text-slate-900 border border-slate-200 dark:border-slate-700'
                         }`}
                         style={
-                          isMe
+                          isMe && !isDeletedNotice
                             ? {
                                 backgroundColor: 'var(--theme-accent)',
                                 color: 'var(--theme-accent-contrast)',
@@ -505,19 +757,36 @@ export function ChatWidget({
                             : undefined
                         }
                       >
-                        <div>{msg.body}</div>
-                        <div
-                          className={`mt-1 text-[9.5px] font-mono-tabular text-right ${
-                            isMe ? 'opacity-80' : 'text-slate-400'
-                          }`}
-                        >
-                          {formatChatTime(msg.createdAt)}
-                        </div>
+                        {isDeletedNotice ? (
+                          <div>{getDeletedNoticeText(msg)}</div>
+                        ) : (
+                          <>
+                            <div>{msg.body}</div>
+                            <div
+                              className={`mt-1 text-[9.5px] font-mono-tabular text-right ${
+                                isMe ? 'opacity-80' : 'text-slate-400'
+                              }`}
+                            >
+                              {formatChatTime(msg.createdAt)}
+                            </div>
+                          </>
+                        )}
                       </div>
                     </div>
                   );
                 })
               )}
+
+              {isActiveUserTyping && (
+                <div className="flex justify-start" aria-live="polite">
+                  <div className="inline-flex items-center gap-1 rounded-2xl rounded-bl-sm bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 px-3 py-2.5 shadow-2xs">
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-bounce [animation-delay:0ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-bounce [animation-delay:150ms]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-slate-400 dark:bg-slate-500 animate-bounce [animation-delay:300ms]" />
+                  </div>
+                </div>
+              )}
+
               <div ref={bottomRef} />
             </div>
 
@@ -535,8 +804,12 @@ export function ChatWidget({
                 rows={1}
                 value={draft}
                 onChange={(e) => {
-                  setDraft(e.target.value);
+                  const next = e.target.value;
+                  setDraft(next);
                   if (sendError) setSendError('');
+                  if (activeUserId) {
+                    handleTypingActivity(activeUserId, next);
+                  }
                 }}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' && !e.shiftKey) {
@@ -577,10 +850,7 @@ export function ChatWidget({
                   <button
                     key={other.id}
                     type="button"
-                    onClick={() => {
-                      setActiveUserId(other.id);
-                      setSendError('');
-                    }}
+                    onClick={() => switchConversation(other.id)}
                     title={`${other.name}, ${other.role}${online ? ' • Online' : ''}`}
                     aria-label={`Pindah chat ke ${other.name}`}
                     className="relative rounded-full p-0.5 transition-transform hover:scale-105 cursor-pointer"

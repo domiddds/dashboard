@@ -46,6 +46,8 @@ import {
   subscribeBroadcastChannel,
 } from './utils/broadcastStore';
 import {
+  createChatTypingChannel,
+  deleteChatMessageForSelf,
   fetchAllChatMessagesForUser,
   fetchChatDirectory,
   markConversationRead,
@@ -172,6 +174,7 @@ export default function App() {
   const [isChatOpen, setIsChatOpen] = useState(false);
   const [chatUsers, setChatUsers] = useState<ChatUserEntry[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [typingUserIds, setTypingUserIds] = useState<Set<string>>(() => new Set());
   const [globalReminderOverrides, setGlobalReminderOverrides] = useState<
     Record<string, { stopped?: boolean; date?: string; time?: string; snoozedCount?: number }>
   >({});
@@ -181,6 +184,11 @@ export default function App() {
   const pendingSaveRef = useRef<{ userId: string; data: DashboardReservedData } | null>(
     null
   );
+  const typingChannelRef = useRef<{
+    emitTyping: (recipientId: string, isTyping: boolean) => void;
+    unsubscribe: () => void;
+  } | null>(null);
+  const typingExpiryTimersRef = useRef<Map<string, number>>(new Map());
 
   const [accentColor, setAccentColor] = useState<string>(() => {
     try {
@@ -439,11 +447,17 @@ export default function App() {
     });
   }, [currentAccount?.id, supabaseMode]);
 
-  // Load chat directory & history and subscribe to real-time messages
+  // Load chat directory & history and subscribe to real-time messages & typing indicators
   useEffect(() => {
     if (!currentAccount) {
       setChatUsers([]);
       setChatMessages([]);
+      setTypingUserIds(new Set());
+      for (const timer of typingExpiryTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      typingExpiryTimersRef.current.clear();
+      typingChannelRef.current = null;
       return;
     }
     let cancelled = false;
@@ -461,16 +475,64 @@ export default function App() {
     const unsub = subscribeChatMessages(supabaseMode, currentAccount.id, (msg) => {
       setChatMessages((prev) => mergeChatMessagesIdempotent(prev, [msg]));
     });
+    const typingChannel = createChatTypingChannel(
+      supabaseMode,
+      currentAccount.id,
+      (senderId, isTyping) => {
+        const existingTimer = typingExpiryTimersRef.current.get(senderId);
+        if (existingTimer !== undefined) {
+          window.clearTimeout(existingTimer);
+          typingExpiryTimersRef.current.delete(senderId);
+        }
+
+        if (isTyping) {
+          setTypingUserIds((prev) => {
+            if (prev.has(senderId)) return prev;
+            const next = new Set(prev);
+            next.add(senderId);
+            return next;
+          });
+          const expiry = window.setTimeout(() => {
+            typingExpiryTimersRef.current.delete(senderId);
+            setTypingUserIds((prev) => {
+              if (!prev.has(senderId)) return prev;
+              const next = new Set(prev);
+              next.delete(senderId);
+              return next;
+            });
+          }, 4000);
+          typingExpiryTimersRef.current.set(senderId, expiry);
+        } else {
+          setTypingUserIds((prev) => {
+            if (!prev.has(senderId)) return prev;
+            const next = new Set(prev);
+            next.delete(senderId);
+            return next;
+          });
+        }
+      }
+    );
+    typingChannelRef.current = typingChannel;
     return () => {
       cancelled = true;
       unsub();
+      typingChannel.unsubscribe();
+      typingChannelRef.current = null;
+      for (const timer of typingExpiryTimersRef.current.values()) {
+        window.clearTimeout(timer);
+      }
+      typingExpiryTimersRef.current.clear();
     };
   }, [currentAccount?.id, supabaseMode, safeAccounts.length]);
 
   const unreadChatCount = useMemo(() => {
     if (!currentAccount) return 0;
     return chatMessages.filter(
-      (m) => m.recipientId === currentAccount.id && !m.readAt
+      (m) =>
+        m.recipientId === currentAccount.id &&
+        !m.readAt &&
+        !m.deletedByRecipientAt &&
+        !m.deletedBySenderAt
     ).length;
   }, [chatMessages, currentAccount]);
 
@@ -842,6 +904,11 @@ export default function App() {
     setIsChatOpen(false);
     setChatUsers([]);
     setChatMessages([]);
+    setTypingUserIds(new Set());
+    for (const timer of typingExpiryTimersRef.current.values()) {
+      window.clearTimeout(timer);
+    }
+    typingExpiryTimersRef.current.clear();
     setOnlineUserIds(new Set());
     setCustomizerTab(null);
     setSyncError(null);
@@ -1257,6 +1324,57 @@ export default function App() {
     return { ok: true };
   };
 
+  const handleTypingChange = useCallback((recipientId: string, isTyping: boolean) => {
+    typingChannelRef.current?.emitTyping(recipientId, isTyping);
+  }, []);
+
+  const handleDeleteChatMessage = useCallback(
+    async (
+      msg: ChatMessage
+    ): Promise<{ ok: true } | { ok: false; error: string }> => {
+      if (!currentAccount) return { ok: false, error: 'Sesi tidak ditemukan.' };
+      const isSender = msg.senderId === currentAccount.id;
+      const deletedAtIso = new Date().toISOString();
+      const prevDeletedAt = isSender
+        ? (msg.deletedBySenderAt ?? null)
+        : (msg.deletedByRecipientAt ?? null);
+
+      setChatMessages((prev) =>
+        prev.map((m) =>
+          m.id === msg.id
+            ? isSender
+              ? { ...m, deletedBySenderAt: deletedAtIso }
+              : { ...m, deletedByRecipientAt: deletedAtIso }
+            : m
+        )
+      );
+
+      const res = await deleteChatMessageForSelf({
+        supabaseMode,
+        messageId: msg.id,
+        currentUserId: currentAccount.id,
+        isSender,
+        deletedAtIso,
+      });
+
+      if (!res.ok) {
+        setChatMessages((prev) =>
+          prev.map((m) =>
+            m.id === msg.id
+              ? isSender
+                ? { ...m, deletedBySenderAt: prevDeletedAt }
+                : { ...m, deletedByRecipientAt: prevDeletedAt }
+              : m
+          )
+        );
+        return res;
+      }
+
+      return { ok: true };
+    },
+    [currentAccount?.id, supabaseMode]
+  );
+
   const handleMarkChatRead = useCallback(
     (otherUserId: string) => {
       if (!currentAccount) return;
@@ -1489,7 +1607,10 @@ export default function App() {
           users={chatUsers}
           messages={chatMessages}
           onlineUserIds={onlineUserIds}
+          typingUserIds={typingUserIds}
+          onTypingChange={handleTypingChange}
           onSendMessage={handleSendChatMessage}
+          onDeleteMessage={handleDeleteChatMessage}
           onMarkRead={handleMarkChatRead}
           onClose={() => setIsChatOpen(false)}
         />

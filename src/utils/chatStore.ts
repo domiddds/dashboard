@@ -19,9 +19,12 @@ export interface ChatMessage {
   body: string;
   readAt: string | null;
   createdAt: string;
+  deletedBySenderAt?: string | null;
+  deletedByRecipientAt?: string | null;
 }
 
 const LOCAL_CHAT_KEY = 'wf_chat_messages_v1';
+const LOCAL_TYPING_CHANNEL = 'wf_chat_typing_v1';
 
 interface DbChatMessageRow {
   id: string;
@@ -30,6 +33,8 @@ interface DbChatMessageRow {
   body: string;
   read_at: string | null;
   created_at: string;
+  deleted_by_sender_at?: string | null;
+  deleted_by_recipient_at?: string | null;
 }
 
 interface DbProfileRow {
@@ -51,6 +56,8 @@ function mapMessageRow(row: DbChatMessageRow): ChatMessage {
     body: row.body,
     readAt: row.read_at,
     createdAt: row.created_at,
+    deletedBySenderAt: row.deleted_by_sender_at ?? null,
+    deletedByRecipientAt: row.deleted_by_recipient_at ?? null,
   };
 }
 
@@ -169,11 +176,21 @@ export async function fetchAllChatMessagesForUser(
   if (!currentUserId) return [];
 
   if (supabaseMode && supabase) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('chat_messages')
-      .select('id, sender_id, recipient_id, body, read_at, created_at')
+      .select('id, sender_id, recipient_id, body, read_at, created_at, deleted_by_sender_at, deleted_by_recipient_at')
       .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
       .order('created_at', { ascending: true });
+
+    if (error && /deleted_by_(sender|recipient)_at/i.test(error.message)) {
+      const legacy = await supabase
+        .from('chat_messages')
+        .select('id, sender_id, recipient_id, body, read_at, created_at')
+        .or(`sender_id.eq.${currentUserId},recipient_id.eq.${currentUserId}`)
+        .order('created_at', { ascending: true });
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
 
     if (error || !data) return [];
     return (data as DbChatMessageRow[]).map(mapMessageRow);
@@ -194,15 +211,29 @@ export async function sendChatMessage(params: {
   if (!cleaned) return { ok: false, error: 'Pesan tidak boleh kosong.' };
 
   if (params.supabaseMode && supabase) {
-    const { data, error } = await supabase
+    let { data, error } = await supabase
       .from('chat_messages')
       .insert({
         sender_id: params.senderId,
         recipient_id: params.recipientId,
         body: cleaned,
       })
-      .select('id, sender_id, recipient_id, body, read_at, created_at')
+      .select('id, sender_id, recipient_id, body, read_at, created_at, deleted_by_sender_at, deleted_by_recipient_at')
       .single();
+
+    if (error && /deleted_by_(sender|recipient)_at/i.test(error.message)) {
+      const legacy = await supabase
+        .from('chat_messages')
+        .insert({
+          sender_id: params.senderId,
+          recipient_id: params.recipientId,
+          body: cleaned,
+        })
+        .select('id, sender_id, recipient_id, body, read_at, created_at')
+        .single();
+      data = legacy.data as typeof data;
+      error = legacy.error;
+    }
 
     if (error || !data) {
       return {
@@ -223,10 +254,59 @@ export async function sendChatMessage(params: {
     body: cleaned,
     readAt: null,
     createdAt: new Date().toISOString(),
+    deletedBySenderAt: null,
+    deletedByRecipientAt: null,
   };
   const all = loadLocalMessages();
   saveLocalMessages([...all, msg]);
   return { ok: true, message: msg };
+}
+
+export async function deleteChatMessageForSelf(params: {
+  supabaseMode: boolean;
+  messageId: string;
+  currentUserId: string;
+  isSender: boolean;
+  deletedAtIso: string;
+}): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { supabaseMode, messageId, currentUserId, isSender, deletedAtIso } = params;
+
+  if (supabaseMode && supabase) {
+    const patch = isSender
+      ? { deleted_by_sender_at: deletedAtIso }
+      : { deleted_by_recipient_at: deletedAtIso };
+
+    const { error } = await supabase
+      .from('chat_messages')
+      .update(patch)
+      .eq('id', messageId)
+      .eq(isSender ? 'sender_id' : 'recipient_id', currentUserId);
+
+    if (error) {
+      if (/deleted_by_(sender|recipient)_at/i.test(error.message)) {
+        return {
+          ok: false,
+          error: 'Kolom hapus pesan belum ada di database. Jalankan SQL migrasi terbaru di Supabase SQL Editor.',
+        };
+      }
+      return { ok: false, error: error.message || 'Gagal menghapus pesan.' };
+    }
+    return { ok: true };
+  }
+
+  const all = loadLocalMessages();
+  const next = all.map((m) => {
+    if (m.id !== messageId) return m;
+    if (isSender && m.senderId === currentUserId) {
+      return { ...m, deletedBySenderAt: deletedAtIso };
+    }
+    if (!isSender && m.recipientId === currentUserId) {
+      return { ...m, deletedByRecipientAt: deletedAtIso };
+    }
+    return m;
+  });
+  saveLocalMessages(next);
+  return { ok: true };
 }
 
 export async function markConversationRead(
@@ -318,9 +398,119 @@ export function subscribeChatMessages(
         if (payload.new) onUpsert(mapMessageRow(payload.new as DbChatMessageRow));
       }
     )
+    .on(
+      'postgres_changes',
+      {
+        event: 'UPDATE',
+        schema: 'public',
+        table: 'chat_messages',
+        filter: `recipient_id=eq.${currentUserId}`,
+      },
+      (payload) => {
+        if (payload.new) onUpsert(mapMessageRow(payload.new as DbChatMessageRow));
+      }
+    )
     .subscribe();
 
   return () => {
     void client.removeChannel(channel);
+  };
+}
+
+export interface TypingSignalPayload {
+  senderId: string;
+  recipientId: string;
+  isTyping: boolean;
+}
+
+export function createChatTypingChannel(
+  supabaseMode: boolean,
+  currentUserId: string,
+  onTypingSignal: (senderId: string, isTyping: boolean) => void
+): {
+  emitTyping: (recipientId: string, isTyping: boolean) => void;
+  unsubscribe: () => void;
+} {
+  if (!currentUserId) {
+    return {
+      emitTyping: () => undefined,
+      unsubscribe: () => undefined,
+    };
+  }
+
+  if (!supabaseMode || !supabase) {
+    if (typeof BroadcastChannel === 'undefined') {
+      return {
+        emitTyping: () => undefined,
+        unsubscribe: () => undefined,
+      };
+    }
+    const bc = new BroadcastChannel(LOCAL_TYPING_CHANNEL);
+    bc.onmessage = (event: MessageEvent<TypingSignalPayload>) => {
+      const payload = event.data;
+      if (
+        payload &&
+        payload.recipientId === currentUserId &&
+        payload.senderId &&
+        payload.senderId !== currentUserId
+      ) {
+        onTypingSignal(payload.senderId, Boolean(payload.isTyping));
+      }
+    };
+    return {
+      emitTyping: (recipientId, isTyping) => {
+        try {
+          const payload: TypingSignalPayload = {
+            senderId: currentUserId,
+            recipientId,
+            isTyping,
+          };
+          bc.postMessage(payload);
+        } catch {
+          // Ignore closed channel errors
+        }
+      },
+      unsubscribe: () => {
+        bc.close();
+      },
+    };
+  }
+
+  const client = supabase;
+  const channel = client.channel('workspace-chat-typing', {
+    config: {
+      broadcast: { self: false },
+    },
+  });
+
+  channel
+    .on('broadcast', { event: 'typing' }, ({ payload }) => {
+      const data = payload as Partial<TypingSignalPayload> | undefined;
+      if (
+        data &&
+        data.recipientId === currentUserId &&
+        typeof data.senderId === 'string' &&
+        data.senderId !== currentUserId
+      ) {
+        onTypingSignal(data.senderId, Boolean(data.isTyping));
+      }
+    })
+    .subscribe();
+
+  return {
+    emitTyping: (recipientId, isTyping) => {
+      void channel.send({
+        type: 'broadcast',
+        event: 'typing',
+        payload: {
+          senderId: currentUserId,
+          recipientId,
+          isTyping,
+        } satisfies TypingSignalPayload,
+      });
+    },
+    unsubscribe: () => {
+      void client.removeChannel(channel);
+    },
   };
 }
